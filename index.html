@@ -202,6 +202,13 @@
   .d-it .ctl .d-inp { padding: 7px 6px; font-size: 14px; }
   .d-it .ro { font-size: 13px; color: var(--muted); margin-top: 2px; }
   .d-tot { margin-top: 8px; padding: 9px 10px; border-radius: 10px; background: var(--card2); font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+  .miss { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid #6b4a12; background: #2a1f0c; color: #fcd9a0; }
+  .miss b { display: block; margin-bottom: 2px; }
+  .miss ul { list-style: none; margin: 8px 0 0; padding: 0; }
+  .miss li + li { border-top: 1px solid #4a3612; }
+  .miss .text-btn { display: flex; width: 100%; justify-content: space-between; gap: 10px; padding: 8px 0; color: #fff; text-align: left; font-weight: 600; }
+  .miss .text-btn span:last-child { font-weight: 500; white-space: nowrap; }
+  .card.flash { box-shadow: 0 0 0 2px #fbbf24; transition: box-shadow .3s; }
   .d-ok { color: #4ade80; } .d-over { color: #fb923c; } .d-low { color: #fbbf24; }
   .d-add { display: block; width: 100%; margin-top: 8px; border: 1px dashed var(--line); background: none; border-radius: 10px; padding: 9px; color: var(--accent); font-weight: 700; }
   .d-bars { display: grid; gap: 10px; }
@@ -1510,11 +1517,28 @@ function addAdhoc() {
   state.entries.push(e); closeModal(); renderLogger(); saveDraft();
   document.getElementById('card-' + (state.entries.length - 1))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+// Exercises (planned or added) that won't be saved, or only partly: shown before saving.
+function missingReport() {
+  const out = [];
+  state.entries.forEach((e, i) => {
+    const n = e.sets.length, done = e.sets.filter(isFilled).length, unit = isCardio(e) ? 'round' : 'set';
+    if (done === n) return;
+    const typed = e.sets.some(s => !isFilled(s) && (String(s.note || '').trim() || s.done));
+    const why = done ? `${done} of ${n} ${unit}s logged`
+      : typed ? (isCardio(e) ? 'details but no minutes' : 'a note but no reps or weight') : 'nothing logged';
+    out.push({ i, e, why, none: !done });
+  });
+  return out.sort((a, b) => b.none - a.none);
+}
 function showConfirm() {
   const items = state.entries.filter(e => e.sets.some(isFilled));
   const expired = !DEMO && !tokenValid();
+  const miss = missingReport(), skipped = miss.filter(m => m.none);
   openModal(`<h3>Save ${state.day === OTHER ? "Other session" : esc(state.day)}?</h3>
     ${expired ? `<div class="banner err" style="margin-top:0">Your Google sign-in has expired. Tap “Sign in &amp; save” to sign in again; your entries are kept.</div>` : ''}
+    ${miss.length ? `<div class="miss" role="alert"><b>⚠ ${skipped.length ? `${skipped.length} exercise${skipped.length === 1 ? '' : 's'} won't be saved` : 'Some sets are missing'}</b>
+      <span class="small">Tap one to go back to it, or save anyway.</span>
+      <ul>${miss.map(m => `<li><button class="text-btn" data-act="goto-card" data-i="${m.i}"><span>${esc(m.e.exercise)}${m.e.adhoc ? ' <span class="chip adhoc">Added</span>' : ''}</span><span class="${m.none ? 'd-over' : 'muted'}">${esc(m.why)}</span></button></li>`).join('')}</ul></div>` : ''}
     <ul class="summary">${items.map(e => `<li><span>${esc(e.exercise)}${e.adhoc ? ' <span class="chip adhoc">Added</span>' : ''}</span><span class="muted">${e.sets.filter(isFilled).length} set(s)</span></li>`).join('')}</ul>
     <div class="field"><label>Session date</label><input id="when" type="date" value="${toLocalInput(new Date())}"></div>
     <div class="row"><button class="btn" data-act="confirm-save">${expired ? 'Sign in &amp; save' : 'Save to Historical Data'}</button><button class="btn ghost" data-act="close">Back</button></div>`);
@@ -1639,6 +1663,15 @@ document.addEventListener('click', async ev => {
     case 'rmex': state.entries.splice(i, 1); renderLogger(); saveDraft(); break;
     case 'adhoc': showAdhoc(); break;
     case 'adhoc-add': addAdhoc(); break;
+    case 'goto-card': {           // from the save screen: back to an exercise that isn't logged
+      closeModal();
+      const card = document.getElementById('card-' + i); if (!card) break;
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1600);
+      const first = [...card.querySelectorAll('input[data-f="reps"], input[data-f="wgt"]')].find(x => !x.value);
+      if (first) setTimeout(() => first.focus({ preventScroll: true }), 350);
+      break;
+    }
     case 'confirm-save': {
       const v = $('#when').value;   // already YYYY-MM-DD
       const when = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : toSheetDate(new Date());

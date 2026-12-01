@@ -97,6 +97,24 @@ def logging_save_and_errors(E):
         pg.click('[data-act=retry-save]'); pg.wait_for_selector('.result.ok'); assert hl(pg) - n2 == 2
 
 @test
+def save_warns_about_unlogged_exercises(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper B"]'); pg.wait_for_timeout(300)
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '10')
+        pg.click('[data-act=adhoc]'); pg.select_option('#ahCat', label='cardio'); pg.select_option('#ahEx', label='incline treadmill'); pg.click('[data-act=adhoc-add]')
+        n = pg.evaluate('state.entries.length') - 1
+        pg.fill(f'input[data-f=note][data-i="{n}"][data-j="0"]', '30 min')          # minutes typed in the wrong box
+        pg.click('#saveBtn'); pg.wait_for_selector('.miss')
+        txt = pg.inner_text('.miss'); shot(pg, 'save_warning')
+        assert "won't be saved" in txt and 'details but no minutes' in txt and 'of 3 sets logged' in txt, txt
+        pg.click(f'.miss [data-act=goto-card][data-i="{n}"]'); pg.wait_for_timeout(500)
+        assert pg.evaluate("document.activeElement.dataset.f") == 'reps' and pg.evaluate("document.activeElement.dataset.i") == str(n)
+        pg.keyboard.type('30'); pg.click('#saveBtn'); pg.wait_for_selector('[data-act=confirm-save]')
+        assert 'incline treadmill' not in pg.inner_text('.miss').lower()
+        pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        assert book(pg, 'Historical Data')[-1][4] == 'incline treadmill'
+
+@test
 def next_day_after_save(E):
     with E.page('?demo') as pg:
         pg.wait_for_selector('.card'); days = pg.evaluate('state.model.days'); d = pg.evaluate('state.day')
