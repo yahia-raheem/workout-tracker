@@ -108,13 +108,15 @@ function tickRest() {
 }
 
 /* ----------------------------- sound, screen, notifications ----------------------------- */
-// Sound must be unlocked from a tap (the ✓), so the beep can play later on its own.
+// Sound must be unlocked from a tap, so the beep can play later on its own.
 function unlockSound() {
   try {
     REST.ctx = REST.ctx || new (window.AudioContext || window.webkitAudioContext)();
     if (REST.ctx.state === 'suspended') REST.ctx.resume();
   } catch {}
 }
+// Do it on the first tap anywhere (e.g. a reps field), so the first ✓ doesn't pay for it.
+['touchend', 'click'].forEach(ev => document.addEventListener(ev, unlockSound, { once: true, capture: true, passive: true }));
 function playBeeps() {
   const c = REST.ctx; if (!c) return;
   try {
