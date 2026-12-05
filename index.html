@@ -404,6 +404,9 @@
   .hx-del { background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 0; color: var(--muted); font-size: 13px; }
   .hx-danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); }
   .bx-err { color: var(--err); margin: 4px 0 10px; }
+  /* iPhone Safari gives date fields a built-in minimum width that ignores width:100%. */
+  input[type="date"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 40px; }
+  input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
   /* Taps respond at once: no waiting to see if it's a double-tap zoom. */
   button, input, select, textarea, label, [data-act] { touch-action: manipulation; }
   /* iPhone/iPad Safari zooms the page into any field under 16px when it's tapped. */
