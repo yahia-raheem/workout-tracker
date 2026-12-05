@@ -385,6 +385,12 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .center { text-align: center; }
   code { background: var(--card2); padding: 1px 6px; border-radius: 6px; font-size: 13px; }
+  .banner.ob { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  .chip.offline { color: var(--warn); }
+  .card-tools { display: flex; align-items: flex-start; gap: 8px; flex: none; }
+  .unit-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .unit-seg button { background: none; border: 0; color: var(--muted); font-size: 12px; font-weight: 700; padding: 6px 9px; }
+  .unit-seg button.on { background: var(--card2); color: var(--text); }
   /* Past workouts and body measurements (history.js) */
   .hx-month { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 16px 0 6px; }
   .hx-item { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 10px; text-align: left; background: var(--card2); border: 1px solid var(--line);
@@ -551,6 +557,16 @@ const q = title => `'${title.replace(/'/g, "''")}'`;
 const colLetter = i => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 const num = v => { const t = String(v ?? '').trim(); if (t === '') return ''; const n = Number(t.replace(',', '.')); return Number.isFinite(n) ? n : t; };
 const isFilled = s => String(s.reps).trim() !== '' || String(s.wgt).trim() !== '';
+/* kg / lb, chosen per exercise card and remembered on this phone. View only: what's typed is in
+   the card's unit, everything saved to the sheet is kg (2 decimals, so 100 lb comes back as 100). */
+const KG_PER_LB = 0.45359237;
+const unitKey = ex => `wl:unit:${norm(ex)}`;
+const unitOf = e => e.unit || store.get(unitKey(e.exercise)) || 'kg';
+const unitFor = ex => { const e = (state.entries || []).find(x => norm(x.exercise) === norm(ex)); return e ? unitOf(e) : store.get(unitKey(ex)) || 'kg'; };
+// a kg value from the sheet → text in the card's unit
+function kgTo(v, unit) { const t = String(v ?? '').trim(); if (t === '' || unit !== 'lb') return t; const n = Number(t.replace(',', '.')); return Number.isFinite(n) ? String(+(n / KG_PER_LB).toFixed(1)) : t; }
+// what was typed in the card's unit → kg for the sheet
+function toKg(v, unit) { const n = num(v); return unit === 'lb' && typeof n === 'number' ? +(n * KG_PER_LB).toFixed(2) : n; }
 const pad = n => String(n).padStart(2, '0');
 const toSheetDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;   // date only, no time
 const toLocalInput = toSheetDate;
@@ -573,6 +589,7 @@ function closeModal() { $('#modal').classList.remove('open'); $('#modalBody').in
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modal').dataset.locked) closeModal(); });
 
 class AuthError extends Error {}
+class OfflineError extends Error {}
 
 /* ============================ Google auth ============================ */
 function waitFor(test, timeout = 15000) {
@@ -598,7 +615,7 @@ const fileSlug = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-
 async function ensureToken() { if (!DEMO && !tokenValid()) await requestToken(); }
 
 // The app's own scripts are versioned (tools/stamp.py) so the service worker can keep them safely.
-const APP_VERSION = 'fff911cdd4';
+const APP_VERSION = '525457a33d';
 // Lazy scripts depend on progress.js / rest.js, which load at the end of the page: when they come
 // from the cache they can arrive first, so they wait until the page has finished loading.
 const pageReady = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r, { once: true }) : r());
@@ -678,6 +695,95 @@ const GoogleSource = {
     await gfetch(`${SHEETS}${id}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests }) });
   },
 };
+
+// Opening with no signal: the copy of the sheet kept by the last fetchModel. Reads come from it;
+// writes are refused (saves go to the outbox instead).
+function CachedSource(c) {
+  const miss = () => { throw new OfflineError('Not available offline.'); };
+  const pick = (box, ranges) => ranges.map(r => r in box ? box[r] : miss());
+  const no = async () => { throw new OfflineError('You\'re offline.'); };
+  return { meta: async () => c.meta, batchGet: async (id, r) => pick(c.get, r), batchGetRaw: async (id, r) => pick(c.raw, r),
+    update: no, addRows: no, addSheet: no, batchUpdateValues: no, deleteRows: no };
+}
+
+/* ============================ saving offline ============================ */
+// A save that can't reach Google is kept on this phone (the "outbox") and sent later: when the
+// phone is back online, when the app opens, or from the banner. Sending checks the tab's last rows
+// first, so a save that did get through on a weak signal isn't written twice.
+const OB_KEY = () => `wl:outbox:${state.sheet?.id}`;
+const outbox = () => store.get(OB_KEY(), []);
+// fetch() rejects with a TypeError when the request can't go out at all (no signal, dropped connection)
+// (Chrome: "Failed to fetch", Safari: "Load failed", Firefox: "NetworkError…"); other TypeErrors are bugs, not signal.
+const isNetErr = e => e instanceof OfflineError || !navigator.onLine || (e instanceof TypeError && /failed to fetch|load failed|networkerror|network connection/i.test(e.message));
+const histOf = r => ({ date: r.date, exercise: r.exercise, set: String(r.set), reps: String(r.actualReps), wgt: String(r.actualWgt), notes: r.notes, day: r.day, plan: r.plan, category: r.category });
+let obFlushing = false;
+function needsSignIn() { return state.offline || (state.ds === GoogleSource && !tokenValid()); }
+function outboxBanHTML() {
+  const n = outbox().length, c = state.offline ? store.get('wl:cache') : null;
+  if (!n && !state.offline) return '';
+  const what = n ? `<b>${n} workout${n === 1 ? '' : 's'}</b> waiting to send` : `Offline · using your sheet as of ${esc(agoText(new Date(c?.at || Date.now())))}. Saves are kept on this phone.`;
+  const btn = !n ? (state.offline && navigator.onLine ? `<button class="text-btn" data-act="ob-send">Sign in</button>` : '')
+    : obFlushing ? '<span class="muted small">Sending…</span>'
+    : !navigator.onLine ? '<span class="muted small">sends when you\'re back online</span>'
+    : `<button class="text-btn" data-act="ob-send">${needsSignIn() ? 'Sign in to send' : 'Send now'}</button>`;
+  return `<div class="banner ob"><span>⏱ ${what}</span>${btn}</div>`;
+}
+function refreshOutboxBanner() { const el = $('#outboxBan'); if (el) el.innerHTML = outboxBanHTML(); }
+function goOnline() {
+  if (!state.offline) return;
+  state.offline = false; state.ds = GoogleSource;
+  document.querySelector('.chip.offline')?.remove();
+}
+async function flushOutbox({ interactive = false } = {}) {
+  if (obFlushing || !state.sheet || DEMO && state.offline) return;
+  if (!navigator.onLine) return refreshOutboxBanner();
+  if (needsSignIn() && !DEMO) {
+    if (!interactive) return refreshOutboxBanner();
+    if (!state.tokenClient) { toast('Connecting to Google… tap again in a moment'); initGoogle().catch(() => {}).finally(refreshOutboxBanner); return; }
+    try { await requestToken(); } catch (e) { toast(e.message, 4000); return refreshOutboxBanner(); }
+    const wasOffline = state.offline; goOnline();
+    if (wasOffline) refreshModelQuiet();
+  }
+  if (!outbox().length) return refreshOutboxBanner();
+  obFlushing = true; refreshOutboxBanner();
+  let sent = 0;
+  try {
+    for (let items = outbox(); items.length; items = outbox()) {
+      const it = items[0];
+      await writeRows(it.rows, { checkDuplicate: true });
+      store.set(OB_KEY(), outbox().slice(1)); sent++;
+      if (it.usedTargets) markTargetsUsed(it.day, it.when).catch(() => {});
+    }
+  } catch (e) {
+    if (e instanceof AuthError) state.token = null;
+    else if (!isNetErr(e)) toast('Couldn\'t send: ' + e.message, 4000);
+  } finally { obFlushing = false; }
+  if (sent) {
+    toast(`Sent ${sent} workout${sent === 1 ? '' : 's'} to your sheet`, 3000);
+    if (typeof INS !== 'undefined') INS.data = null;
+    state.model.rawData = null;
+  }
+  refreshOutboxBanner();
+}
+// Back online after opening offline: re-read the sheet (the queued workouts are already in the model).
+async function refreshModelQuiet() {
+  try {
+    const r = await fetchModel(state.sheet.id);
+    outbox().forEach(it => it.rows.forEach(x => addHistory(r.model, histOf(x))));
+    state.model = r.model; state.checks = r.checks;
+    if (typeof INS !== 'undefined') INS.data = null;
+  } catch {}
+}
+window.addEventListener('online', () => {
+  if (state.offline && !state.tokenClient && !DEMO) initGoogle().catch(() => {}).finally(refreshOutboxBanner);
+  flushOutbox(); refreshOutboxBanner();
+});
+window.addEventListener('offline', refreshOutboxBanner);
+function openOffline(last, cache) {
+  state.offline = true; state.ds = CachedSource(cache);
+  document.querySelector('.brand').insertAdjacentHTML('beforeend', ' <span class="chip offline">Offline</span>');
+  return loadSheet(last.id, last.name);
+}
 
 function openPicker() {
   const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS).setMode(google.picker.DocsViewMode.LIST);
@@ -975,8 +1081,20 @@ document.addEventListener('keydown', e => { if (e.target.id === 'ptPw' && e.key 
 
 /* ============================ flows ============================ */
 // Read the three tabs and check them; used on open and after the plan is edited.
-async function fetchModel(id) {
-  const meta = await state.ds.meta(id);
+async function fetchModel(id, src = state.ds) {
+  // Reading from Google: keep what was read, so the app can open from this copy with no signal.
+  const rec = src === GoogleSource ? { meta: null, get: {}, raw: {} } : null;
+  const ds = rec ? {
+    meta: async i => (rec.meta = await src.meta(i)),
+    batchGet: async (i, r) => { const v = await src.batchGet(i, r); r.forEach((x, k) => rec.get[x] = v[k]); return v; },
+    batchGetRaw: async (i, r) => { const v = await src.batchGetRaw(i, r); r.forEach((x, k) => rec.raw[x] = v[k]); return v; },
+  } : src;
+  const out = await readModel(id, ds);
+  if (rec) store.set('wl:cache', { id, at: Date.now(), meta: rec.meta, get: rec.get, raw: rec.raw });
+  return out;
+}
+async function readModel(id, ds) {
+  const meta = await ds.meta(id);
   const tabs = {};
   for (const [key, spec] of Object.entries(SCHEMA)) tabs[key] = meta.sheets.find(s => norm(s.title) === norm(spec.tab)) || null;
   // Historical Data (and Body Data) are read once, unformatted, in parallel with the rest. The
@@ -996,8 +1114,8 @@ async function fetchModel(id) {
   const dIdx = ranges.length;
   if (dietTabs.foods) ranges.push(`${q(dietTabs.foods.title)}!A1:H`);
   if (dietTabs.plan) ranges.push(`${q(dietTabs.plan.title)}!A1:J`);
-  const getRaw = (state.ds.batchGetRaw || state.ds.batchGet).bind(state.ds);
-  const [values, rawVals] = await Promise.all([state.ds.batchGet(id, ranges), rawRanges.length ? getRaw(id, rawRanges) : []]);
+  const getRaw = (ds.batchGetRaw || ds.batchGet).bind(ds);
+  const [values, rawVals] = await Promise.all([ds.batchGet(id, ranges), rawRanges.length ? getRaw(id, rawRanges) : []]);
   const raw = {}; keys.forEach((k, i) => raw[k] = values[i]);
   if (tabs.history) raw.history = rawAsText(rawVals[0] || []);
   const res = parseWorkbook(meta, raw, tabs);
@@ -1078,7 +1196,7 @@ function targetFor(e, day = state.day) {
   const it = t.items.get(norm(e.exercise));
   return it && it.sets.some(tgtFilled) ? it : null;
 }
-const tgtText = s => str(s.reps) && str(s.wgt) ? `${s.reps} × ${s.wgt}` : str(s.wgt) ? `${s.wgt} kg` : `${s.reps} reps`;
+const tgtText = (s, u = 'kg') => str(s.reps) && str(s.wgt) ? `${s.reps} × ${kgTo(s.wgt, u)}` : str(s.wgt) ? `${kgTo(s.wgt, u)} ${u}` : `${s.reps} reps`;
 function agoText(d) {
   if (!d) return '';
   const min = Math.round((Date.now() - d) / 60000);
@@ -1162,9 +1280,11 @@ async function loadSheet(id, name) {
   try {
     const { meta, model, checks } = await fetchModel(id);
     state.sheet.name = meta.title; $('#sheetName').textContent = meta.title;
+    outbox().forEach(it => it.rows.forEach(r => addHistory(model, histOf(r))));   // saved on this phone, not sent yet
     state.model = model; state.checks = checks;
     if (!DEMO) store.set('wl:lastSheet', { id, name: meta.title });
     renderValidation();
+    flushOutbox();
   } catch (e) {
     if (e instanceof AuthError) return renderSignin(e.message);
     const noAccess = e.status === 403 || e.status === 404;
@@ -1232,7 +1352,7 @@ function collectRows(when) {
   for (const e of state.entries) e.sets.forEach((s, j) => {
     if (!isFilled(s)) return;
     const p = prevFor(e.exercise, j + 1);
-    const wgt = num(s.wgt);
+    const wgt = toKg(s.wgt, unitOf(e));
     const ts = targetFor(e)?.sets[j], pt = tgtFilled(ts);      // the PT's target for this set, when there is one
     rows.push({ date: when, day: state.day, category: e.category, exercise: e.exercise, set: j + 1,
       targetReps: pt && str(ts.reps) ? num(ts.reps) : num(e.targetReps), actualReps: num(s.reps),
@@ -1273,36 +1393,18 @@ async function doSave(whenStr, { retry = false } = {}) {
   const rows = collectRows(whenStr);
   if (!rows.length || state.saving) return;
   state.pendingWhen = whenStr;
+  const usedTargets = state.entries.some(e => targetFor(e));
+  if (state.offline || !navigator.onLine) return saved(rows, whenStr, usedTargets, null);       // no signal: keep it on the phone
   state.saving = true; updateSaveBar();
-  const exCount = new Set(rows.map(r => r.exercise)).size;
   openModal(`<div class="center" style="padding:18px 0"><div class="spinner"></div><b>Saving ${rows.length} set${rows.length > 1 ? 's' : ''}…</b><p class="muted small">Keep this page open.</p></div>`, { locked: true });
   try {
-    const usedTargets = state.entries.some(e => targetFor(e));
     const res = await writeRows(rows, { checkDuplicate: retry });
-    rows.forEach(r => addHistory(state.model, { date: r.date, exercise: r.exercise, set: String(r.set), reps: String(r.actualReps), wgt: String(r.actualWgt), notes: r.notes, day: r.day, plan: r.plan, category: r.category }));
-    store.del(draftKey(state.day));
-    if (usedTargets) {                         // used up; if stamping fails, the date check in targetsUsed covers it
-      const b = state.model.targets?.get(norm(state.day)); if (b) b.usedOn = whenStr;
-      markTargetsUsed(state.day, whenStr).catch(() => {});
-    }
-    if (typeof INS !== 'undefined') INS.data = null;   // insights and hints reload
-    state.model.rawData = null;                         // …from the sheet, since it changed
-    state.lastWrite = { range: res.range, rows };
-    const wasOther = state.day === OTHER, savedDay = state.day;
-    const cardioMin = Math.round(rows.filter(r => isCardioCat(r.category)).reduce((n, r) => n + minutesOf(r.actualReps), 0));
-    if (wasOther) { state.suggestion = suggestDay(); startLogging(state.suggestion.day); }   // back to the plan
-    else { state.entries = entriesForDay(state.day); state.restored = false; state.suggestion = null; renderLogger(); }
-    window.scrollTo({ top: 0 });
-    try { navigator.vibrate?.(60); } catch {}
-    const d = new Date(`${whenStr}T12:00:00`);
-    const cw = cardioMin && state.model.cardioTarget && !isNaN(d) ? cardioWeek(state.model, d) : null;
-    openModal(`<div class="result ok"><div class="r-icon" aria-hidden="true">✓</div><h3>Workout saved</h3>
-      <p><b>${rows.length} set${rows.length > 1 ? 's' : ''}</b> from <b>${exCount} exercise${exCount > 1 ? 's' : ''}</b> ${res.alreadySaved ? 'were already' : 'were'} added to Historical Data for <b>${esc(savedDay)}</b>, ${esc(isNaN(d) ? whenStr : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}.</p>
-      ${cw ? `<p>🏃 Cardio that week: <b>${cw.done}</b> / ${cw.target} min${cw.done >= cw.target ? ' · target reached 🎉' : ` · ${Math.round(cw.target - cw.done)} min to go`}</p>` : ''}
-      ${wasOther ? `<p class="small muted">Back to the plan: <b>${esc(state.day)}</b> is next.</p>` : ''}
-      <button class="btn block" data-act="close">Done</button>
-      ${DEMO ? `<button class="btn ghost block" data-act="demo-rows" style="margin-top:10px">See the rows written (demo)</button>` : ''}</div>`, { locked: true });
+    state.saving = false;
+    saved(rows, whenStr, usedTargets, res);
+    if (state.ds === GoogleSource) fetchModel(state.sheet.id).catch(() => {});   // refresh the offline copy in the background
   } catch (e) {
+    state.saving = false;
+    if (!(e instanceof AuthError) && isNetErr(e)) return saved(rows, whenStr, usedTargets, null);   // lost the signal mid-save
     const auth = e instanceof AuthError;
     try { navigator.vibrate?.([80, 60, 80]); } catch {}
     openModal(`<div class="result err"><div class="r-icon" aria-hidden="true">!</div><h3>Not saved yet</h3>
@@ -1311,6 +1413,37 @@ async function doSave(whenStr, { retry = false } = {}) {
       <button class="btn block" data-act="${auth ? 'reauth-save' : 'retry-save'}">${auth ? 'Sign in &amp; save' : 'Try again'}</button>
       <button class="btn ghost block" data-act="close" style="margin-top:10px">Not now</button></div>`, { locked: true });
   } finally { state.saving = false; updateSaveBar(); }
+}
+// After a save: written to the sheet (res), or kept on this phone to send later (res = null).
+function saved(rows, whenStr, usedTargets, res) {
+  const queued = !res, exCount = new Set(rows.map(r => r.exercise)).size;
+  if (queued) store.set(OB_KEY(), [...outbox(), { rows, day: state.day, when: whenStr, usedTargets, at: Date.now() }]);
+  rows.forEach(r => addHistory(state.model, histOf(r)));
+  store.del(draftKey(state.day));
+  if (usedTargets) {                         // used up; if stamping fails, the date check in targetsUsed covers it
+    const b = state.model.targets?.get(norm(state.day)); if (b) b.usedOn = whenStr;
+    if (!queued) markTargetsUsed(state.day, whenStr).catch(() => {});
+  }
+  if (typeof INS !== 'undefined') INS.data = null;   // insights and hints reload
+  if (!queued) state.model.rawData = null;            // …from the sheet, since it changed
+  if (res) state.lastWrite = { range: res.range, rows };
+  const wasOther = state.day === OTHER, savedDay = state.day;
+  const cardioMin = Math.round(rows.filter(r => isCardioCat(r.category)).reduce((n, r) => n + minutesOf(r.actualReps), 0));
+  if (wasOther) { state.suggestion = suggestDay(); startLogging(state.suggestion.day); }   // back to the plan
+  else { state.entries = entriesForDay(state.day); state.restored = false; state.suggestion = null; renderLogger(); }
+  window.scrollTo({ top: 0 });
+  try { navigator.vibrate?.(60); } catch {}
+  const d = new Date(`${whenStr}T12:00:00`), dTxt = esc(isNaN(d) ? whenStr : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }));
+  const cw = cardioMin && state.model.cardioTarget && !isNaN(d) ? cardioWeek(state.model, d) : null;
+  const sets = `<b>${rows.length} set${rows.length > 1 ? 's' : ''}</b> from <b>${exCount} exercise${exCount > 1 ? 's' : ''}</b>`;
+  openModal(`<div class="result ok"><div class="r-icon" aria-hidden="true">${queued ? '⏱' : '✓'}</div><h3>${queued ? 'Saved on this phone' : 'Workout saved'}</h3>
+    <p>${queued ? `No connection right now. ${sets} for <b>${esc(savedDay)}</b>, ${dTxt}, are kept on this phone and will be sent to your sheet when you're back online.`
+      : `${sets} ${res.alreadySaved ? 'were already' : 'were'} added to Historical Data for <b>${esc(savedDay)}</b>, ${dTxt}.`}</p>
+    ${queued ? '<p class="small muted">Don\'t sign out or clear this browser\'s data until it\'s sent.</p>' : ''}
+    ${cw ? `<p>🏃 Cardio that week: <b>${cw.done}</b> / ${cw.target} min${cw.done >= cw.target ? ' · target reached 🎉' : ` · ${Math.round(cw.target - cw.done)} min to go`}</p>` : ''}
+    ${wasOther ? `<p class="small muted">Back to the plan: <b>${esc(state.day)}</b> is next.</p>` : ''}
+    <button class="btn block" data-act="close">Done</button>
+    ${DEMO && res ? `<button class="btn ghost block" data-act="demo-rows" style="margin-top:10px">See the rows written (demo)</button>` : ''}</div>`, { locked: true });
 }
 
 /* ============================ rendering ============================ */
@@ -1405,6 +1538,7 @@ function renderLogger() {
       <div id="ptSync">${ptSyncHTML()}</div>
       <div id="cardioMeter">${cardioMeterHTML(cardioWeek(), unsavedCardio())}</div>
     </div>
+    <div id="outboxBan">${outboxBanHTML()}</div>
     ${state.authLost ? `<div class="banner err"><span>Your Google session expired. Your entries are kept.</span><button class="btn" data-act="reauth">Sign in</button></div>` : ''}
     ${state.restored ? `<div class="banner"><span>Restored your unsaved entries for ${esc(state.day)}.</span><button class="text-btn" data-act="discard">Discard</button></div>` : ''}
     <div id="cards">${state.entries.map(cardHTML).join('')}</div>
@@ -1428,12 +1562,15 @@ function cardHTML(e, i) {
         <div class="meta">${e.sets.length} set${e.sets.length > 1 ? 's' : ''} × ${esc(e.targetReps || '—')} reps${e.rest ? ` · Rest ${esc(fmtRest(e.rest))}` : ''}</div>
         ${tg ? '' : `<div class="hint-slot" data-ex="${esc(e.exercise)}">${typeof logHint === 'function' ? logHint(e.exercise) : ''}</div>`}
       </div>
-      ${e.video ? `<button class="icon-btn video" data-act="video" data-i="${i}" aria-label="Watch exercise video">▶</button>` : ''}
+      <div class="card-tools">
+        <div class="unit-seg" role="group" aria-label="Weight unit">${['kg', 'lb'].map(x => `<button class="${unitOf(e) === x ? 'on' : ''}" data-act="unit" data-u="${x}" data-i="${i}" aria-pressed="${unitOf(e) === x}">${x}</button>`).join('')}</div>
+        ${e.video ? `<button class="icon-btn video" data-act="video" data-i="${i}" aria-label="Watch exercise video">▶</button>` : ''}
+      </div>
     </div>
     ${e.notes ? `<p class="note" dir="auto">${esc(e.notes)}</p>` : ''}
     ${tg ? `<div class="pt-band"><span aria-hidden="true">🧑‍🏫</span><span><b>Your PT's targets for today.</b> Tap a target to copy it, or tick ✓ when the set is done.</span></div>` : ''}
     <div class="sets">
-      <div class="set-row head"><span class="center">Set</span>${tg ? '<span class="pt-head">PT target</span>' : '<span>Previous</span>'}<span class="center">Reps</span><span class="center">kg</span><span></span></div>
+      <div class="set-row head"><span class="center">Set</span>${tg ? '<span class="pt-head">PT target</span>' : '<span>Previous</span>'}<span class="center">Reps</span><span class="center">${unitOf(e)}</span><span></span></div>
       ${e.sets.map((s, j) => setHTML(e, i, s, j)).join('')}
     </div>
     <div class="card-foot">
@@ -1478,19 +1615,19 @@ function cardioCardHTML(e, i) {
   </section>`;
 }
 function setHTML(e, i, s, j) {
-  const p = prevFor(e.exercise, j + 1);
-  const prevTxt = p ? `${p.reps || '–'} @ ${p.wgt || 0}${p.notes ? ' · ' + p.notes : ''}` : '—';
+  const p = prevFor(e.exercise, j + 1), u = unitOf(e);
+  const prevTxt = p ? `${p.reps || '–'} @ ${kgTo(p.wgt, u) || 0}${p.notes ? ' · ' + p.notes : ''}` : '—';
   const a = `data-i="${i}" data-j="${j}"`;
   const ts = targetFor(e)?.sets[j], hasT = tgtFilled(ts);
   const chg = hasT && state.tgtChanged.has(`${norm(e.exercise)}|${j}`);
   const cell = hasT
-    ? `<button class="ptcell ${chg ? 'chg' : ''}" data-act="pt-fill" ${a} title="Copy your PT's target into this set" aria-label="PT target for set ${j + 1}: ${esc(tgtText(ts))}. Tap to copy."><b>${esc(tgtText(ts))}</b><small>prev ${esc(prevTxt)}</small></button>`
+    ? `<button class="ptcell ${chg ? 'chg' : ''}" data-act="pt-fill" ${a} title="Copy your PT's target into this set" aria-label="PT target for set ${j + 1}: ${esc(tgtText(ts, u))}. Tap to copy."><b>${esc(tgtText(ts, u))}</b><small>prev ${esc(prevTxt)}</small></button>`
     : `<button class="prev" data-act="fill" ${a} ${p ? '' : 'disabled'} title="${p ? 'Copy into this set' : 'No previous data'}">${esc(prevTxt)}</button>`;
   return `<div class="set-row ${isFilled(s) ? 'done' : ''}" ${a}>
       <button class="set-done ${s.done ? 'on' : ''}" data-act="done" ${a} aria-pressed="${s.done ? 'true' : 'false'}" aria-label="Set ${j + 1} ${s.done ? 'done, tap to undo' : 'not done, tap when finished'}">${s.done ? '✓' : j + 1}</button>
       ${cell}
       <input inputmode="numeric" data-f="reps" ${a} value="${esc(s.reps)}" placeholder="${esc(hasT && str(ts.reps) ? ts.reps : e.targetReps)}" aria-label="Set ${j + 1} reps">
-      <input inputmode="decimal" data-f="wgt" ${a} value="${esc(s.wgt)}" placeholder="${esc(hasT && str(ts.wgt) ? ts.wgt : (p?.wgt ?? ''))}" aria-label="Set ${j + 1} weight">
+      <input inputmode="decimal" data-f="wgt" ${a} value="${esc(s.wgt)}" placeholder="${esc(kgTo(hasT && str(ts.wgt) ? ts.wgt : (p?.wgt ?? ''), u))}" aria-label="Set ${j + 1} weight in ${u}">
       <button class="icon-btn small ${s.note ? 'on' : ''}" data-act="note" ${a} aria-label="Note for set ${j + 1}">✎</button>
     </div>
     ${ts && str(ts.note) ? `<div class="ptnote" dir="auto">🧑‍🏫 ${esc(ts.note)}</div>` : ''}
@@ -1652,12 +1789,16 @@ document.addEventListener('click', async ev => {
     case 'openlast': { const last = store.get('wl:lastSheet'); if (last) loadSheet(last.id, last.name); break; }
     case 'signout':
       closeModal();
+      if (outbox().length) { toast('A workout is still waiting to send. Sign out after it\'s sent.', 4000); break; }
       if (state.token) google.accounts.oauth2.revoke(state.token, () => {});
       state.token = null; state.model = null; state.sheet = null; $('#sheetName').textContent = '';
       renderSignin(); break;
     case 'show-checks': closeModal(); renderValidation(); break;
+    case 'ob-send': flushOutbox({ interactive: true }); break;
     case 'hx-workouts': case 'hx-body':
-      closeModal(); saveDraft();
+      closeModal();
+      if (state.offline) { toast('This needs a connection. Sign in from the banner once you\'re online.', 3500); break; }
+      saveDraft();
       try { if (typeof renderPastWorkouts !== 'function') await loadScript('history.js'); } catch (err) { toast(err.message, 4000); break; }
       act === 'hx-body' ? renderBody() : renderPastWorkouts(); window.scrollTo({ top: 0 }); break;
     case 'continue': state.suggestion = suggestDay(); startLogging(state.suggestion.day); break;
@@ -1669,7 +1810,7 @@ document.addEventListener('click', async ev => {
     case 'fill': {
       const p = prevFor(e.exercise, j + 1); if (!p) break;
       e.sets[j].reps = p.reps;
-      if (isCardio(e)) e.sets[j].note = p.notes || ''; else e.sets[j].wgt = p.wgt;
+      if (isCardio(e)) e.sets[j].note = p.notes || ''; else e.sets[j].wgt = kgTo(p.wgt, unitOf(e));
       rerenderCard(i); saveDraft(); break;
     }
     case 'other':
@@ -1679,7 +1820,7 @@ document.addEventListener('click', async ev => {
     case 'pt-fill': {
       const ts = targetFor(e)?.sets[j]; if (!tgtFilled(ts)) break;
       if (str(ts.reps)) e.sets[j].reps = str(ts.reps);
-      if (str(ts.wgt)) e.sets[j].wgt = str(ts.wgt);
+      if (str(ts.wgt)) e.sets[j].wgt = kgTo(ts.wgt, unitOf(e));
       rerenderCard(i); saveDraft();
       if (e.sets[j].done && typeof restartRestFor === 'function') restartRestFor(i, j);
       break;
@@ -1694,9 +1835,9 @@ document.addEventListener('click', async ev => {
         // With PT targets, those numbers are used instead.
         const p = prevFor(e.exercise, j + 1), ts = targetFor(e)?.sets[j];
         if (String(st.reps).trim() === '' && ts && str(ts.reps)) st.reps = str(ts.reps);
-        if (String(st.wgt).trim() === '' && ts && str(ts.wgt)) st.wgt = str(ts.wgt);
+        if (String(st.wgt).trim() === '' && ts && str(ts.wgt)) st.wgt = kgTo(ts.wgt, unitOf(e));
         if (String(st.reps).trim() === '' && /^\d+(\.\d+)?$/.test(String(e.targetReps).trim())) st.reps = String(e.targetReps).trim();
-        if (String(st.wgt).trim() === '' && p && String(p.wgt).trim() !== '' && !isCardio(e)) st.wgt = String(p.wgt).trim();
+        if (String(st.wgt).trim() === '' && p && String(p.wgt).trim() !== '' && !isCardio(e)) st.wgt = kgTo(p.wgt, unitOf(e));
         st.done = true; rerenderCard(i); saveDraft();
         if (typeof startRest === 'function' && !isCardio(e)) startRest(i, j);   // no rest timer after cardio
       } else {
@@ -1704,6 +1845,12 @@ document.addEventListener('click', async ev => {
         if (typeof restBelongsTo === 'function' && restBelongsTo(i, j)) stopRest();
       }
       break;
+    }
+    case 'unit': {
+      const to = t.dataset.u, from = unitOf(e); if (!e || to === from) break;
+      e.sets.forEach(s => { if (str(s.wgt)) s.wgt = to === 'lb' ? kgTo(s.wgt, 'lb') : String(toKg(s.wgt, 'lb')); });   // what's typed is converted too
+      e.unit = to; to === 'kg' ? store.del(unitKey(e.exercise)) : store.set(unitKey(e.exercise), to);
+      rerenderCard(i); saveDraft(); break;
     }
     case 'addset': e.sets.push({ reps: '', wgt: '', note: '', showNote: false }); rerenderCard(i); saveDraft(); break;
     case 'rmset': if (e.sets.length > 1) { if (typeof restBelongsTo === 'function' && restBelongsTo(i, e.sets.length - 1)) stopRest(); e.sets.pop(); rerenderCard(i); saveDraft(); } break;
@@ -1764,13 +1911,16 @@ $('#menuBtn').addEventListener('click', showMenu);
     return;
   }
   state.ds = GoogleSource;
+  // No signal: open from the copy kept on this phone (sign in later, from the banner).
+  const last = store.get('wl:lastSheet'), cache = store.get('wl:cache'), canOffline = !!(last && cache && cache.id === last.id && cache.meta);
+  if (!navigator.onLine && canOffline) return openOffline(last, cache);
   renderLoading('Loading Google sign-in…');
   try { await initGoogle(); renderSignin(); }
-  catch (e) { renderSignin(e.message); }
+  catch (e) { canOffline ? openOffline(last, cache) : renderSignin(e.message); }
 })();
 </script>
-<script src="progress.js?v=fff911cdd4"></script>
-<script src="rest.js?v=fff911cdd4"></script>
-<script src="install.js?v=fff911cdd4"></script>
+<script src="progress.js?v=525457a33d"></script>
+<script src="rest.js?v=525457a33d"></script>
+<script src="install.js?v=525457a33d"></script>
 </body>
 </html>

@@ -143,7 +143,8 @@ function planExerciseKeys() { return new Set(state.model.plan.map(p => norm(p.ex
 const countBy = (arr, fn) => { const m = new Map(); arr.forEach(x => m.set(fn(x), (m.get(fn(x)) || 0) + 1)); return [...m.entries()]; };
 /* ------------------- status hints on the Log workout cards ------------------- */
 const LOG_HINT = {
-  ready: (e) => ['▲', 'good', 'Go heavier', `you hit every target rep last time${e.last.top ? ` (${fmtNum(e.last.top.w)} kg × ${fmtNum(e.last.top.reps, 0)})` : ''}`],
+  ready: (e) => { const u = typeof unitFor === 'function' ? unitFor(e.ex) : 'kg', w = e.last.top ? (u === 'lb' ? e.last.top.w / KG_PER_LB : e.last.top.w) : 0;
+    return ['▲', 'good', 'Go heavier', `you hit every target rep last time${e.last.top ? ` (${fmtNum(w)} ${u} × ${fmtNum(e.last.top.reps, 0)})` : ''}`]; },
   pb: () => ['★', 'good', 'New best', 'last session beat every earlier one'],
   stalled: () => ['■', 'warning', 'Stalled', 'no improvement in the last 3 sessions'],
 };

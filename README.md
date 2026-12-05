@@ -80,6 +80,15 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 - Installed apps keep their own storage, so the first time you open the icon you sign in with Google again (and re-enter the PT password if you use PT mode).
 - `sw.js` keeps a copy of the app's own files (never Google's, never sheet data), so the app opens fast and even offline after one visit. The page is always fetched fresh when online, and scripts are loaded as `file.js?v=<version>`, so updates still show up on the next open.
 
+## No signal at the gym
+
+- **Saving offline**: if a save can't reach Google (no signal, or the connection drops mid-save), the workout is kept on the phone. *Previous*, the next day and the cardio meter count it straight away. A banner on the Log screen shows what's waiting; it's sent automatically when the phone is back online or when the app next opens, or with **Send now**. Before sending, the app checks the last rows of Historical Data, so a save that did get through on a weak signal isn't written twice. If the Google sign-in (about an hour) has run out by then, the banner says **Sign in to send**. Don't sign out or clear the browser's data while something is waiting.
+- **Opening offline**: every time the app reads the sheet it keeps a copy on the phone. If the app is opened with no signal (or Google can't be reached), it opens from that copy, marked *Offline*, without signing in. You can log and save (saves wait on the phone). Past workouts, body measurements, the Diet log and PT edits need a connection. Once online, tap **Sign in** on the banner to send what's waiting and refresh the sheet.
+
+## Weights in kg or lb
+
+Each exercise card has a **kg | lb** switch, remembered per exercise on that phone. In lb, everything on the card is shown in lb (Previous, the grey hints, PT targets, what you type); switching converts what's already typed. The sheet always gets kg, rounded to 2 decimals (100 lb → 45.36 kg, shown again as 100 lb next time). Past workouts, Insights and PT targets stay in kg.
+
 ## Past workouts and body measurements
 
 Both open from ☰, for the trainee and in PT mode.

@@ -387,6 +387,70 @@ def past_workouts_edit_and_delete(E):
 HX_SHOWN = 15
 
 @test
+def offline_save_queues_and_sends(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); d = pg.evaluate('state.day'); days = pg.evaluate('state.model.days')
+        n0 = len(book(pg, 'Historical Data'))
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '9')
+        pg.context.set_offline(True)
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        assert 'Saved on this phone' in pg.inner_text('.result.ok'); shot(pg, 'offline_saved')
+        assert len(book(pg, 'Historical Data')) == n0 and pg.evaluate('outbox().length') == 1
+        assert pg.evaluate('nextPlanDay().day') == days[(days.index(d) + 1) % len(days)]      # counted locally
+        pg.click('[data-act=close]'); assert 'waiting to send' in pg.inner_text('#outboxBan'); shot(pg, 'offline_banner')
+        pg.context.set_offline(False)                                                           # 'online' → sent
+        pg.wait_for_function("outbox().length === 0", timeout=10000)
+        h = book(pg, 'Historical Data'); assert len(h) == n0 + 1 and h[-1][7] == 9, h[-1]
+        pg.wait_for_timeout(200); assert pg.inner_text('#outboxBan').strip() == ''
+        # a queued save that already reached the sheet isn't written twice
+        last = pg.evaluate(f"(() => {{ const r = __demoBook.tabs['Historical Data'].at(-1); return {{ date: r[1], day: r[2], category: r[3], exercise: r[4], set: r[5], targetReps: r[6], actualReps: r[7], targetWgt: r[8], actualWgt: r[9], notes: r[10], plan: r[11] }}; }})()")
+        pg.evaluate(f"store.set(OB_KEY(), [{{ rows: [{json.dumps(last)}], day: {json.dumps(d)}, when: '', at: 0 }}])")
+        pg.evaluate("flushOutbox()"); pg.wait_for_function("outbox().length === 0", timeout=10000)
+        assert len(book(pg, 'Historical Data')) == n0 + 1
+
+@test
+def offline_copy_reads_without_network(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card')
+        r = pg.evaluate("""(async () => {
+          const c = { meta: null, get: {}, raw: {} };
+          const rec = { meta: async i => (c.meta = await DemoSource.meta(i)),
+            batchGet: async (i, r) => { const v = await DemoSource.batchGet(i, r); r.forEach((x, k) => c.get[x] = v[k]); return v; },
+            batchGetRaw: async (i, r) => { const v = await DemoSource.batchGetRaw(i, r); r.forEach((x, k) => c.raw[x] = v[k]); return v; } };
+          await readModel('demo', rec);
+          const cs = CachedSource(JSON.parse(JSON.stringify(c)));
+          const m = await readModel('demo', cs);
+          let refused = '';
+          try { await cs.update('demo', "'Historical Data'!A1", [[1]]); } catch (e) { refused = e.constructor.name; }
+          return [m.model.historyRows.length, state.model.historyRows.length, m.model.days.join(), state.model.days.join(), refused, JSON.stringify(c).length];
+        })()""")
+        assert r[0] == r[1] and r[2] == r[3] and r[4] == 'OfflineError', r
+        assert r[5] < 1_500_000, f'offline copy is {r[5]} bytes'
+
+@test
+def kg_lb_switch_saves_kg(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        i = 1; ex = pg.evaluate(f"state.entries[{i}].exercise")
+        pk = pg.evaluate(f"prevFor(state.entries[{i}].exercise, 1)?.wgt")
+        pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="1"]', '20')                 # typed in kg, then switched
+        pg.click(f'#card-{i} [data-act=unit][data-u=lb]'); pg.wait_for_timeout(100)
+        card = pg.inner_text(f'#card-{i}'); shot(pg, 'kg_lb_card')
+        lb = str(round(float(pk) / 0.45359237, 1)).rstrip('0').rstrip('.')
+        assert 'LB' in card.split('\n') and f'@ {lb}' in card, (lb, card)                     # Previous shown in lb
+        assert pg.input_value(f'input[data-f=wgt][data-i="{i}"][data-j="1"]') == '44.1'
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '100')
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="1"]', '8')
+        assert pg.evaluate(f"localStorage.getItem('wl:unit:' + norm({json.dumps(ex)}))") == '"lb"'
+        n0 = len(book(pg, 'Historical Data'))
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        h = book(pg, 'Historical Data')[n0:]
+        assert [r[9] for r in h] == [45.36, 20], [r[9] for r in h]                  # kg in the sheet
+        # the next session opens in lb for that exercise, with last time's 45.36 kg shown as 100 lb
+        pg.click('[data-act=close]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        assert '10 @ 100' in pg.inner_text(f'#card-{i}'), pg.inner_text(f'#card-{i}')
+
+@test
 def body_measurements_add_and_fix(E):
     with E.page('?demo') as pg:
         pg.wait_for_selector('.card')
