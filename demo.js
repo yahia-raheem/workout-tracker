@@ -175,6 +175,13 @@ const DemoSource = (() => {
       values.forEach((r, k) => { const target = tab[Number(row) - 1 + k] = tab[Number(row) - 1 + k] || []; r.forEach((v, x) => { if (v !== null) target[c0 + x] = v; }); });
       window.__demoBook = book;
     },
+    async batchUpdateValues(id, data) { for (const d of data) await this.update(id, d.range, d.values); },
+    async deleteRows(id, sheetId, rows) {
+      await sleep(200);
+      const title = Object.keys(ids).find(t => ids[t] === sheetId), tab = book.tabs[title];
+      [...new Set(rows)].sort((a, b) => b - a).forEach(r => tab.splice(r - 1, 1));
+      window.__demoBook = book;
+    },
   };
 })();
 

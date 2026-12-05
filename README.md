@@ -80,6 +80,13 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 - Installed apps keep their own storage, so the first time you open the icon you sign in with Google again (and re-enter the PT password if you use PT mode).
 - `sw.js` keeps a copy of the app's own files (never Google's, never sheet data), so the app opens fast and even offline after one visit. The page is always fetched fresh when online, and scripts are loaded as `file.js?v=<version>`, so updates still show up on the next open.
 
+## Past workouts and body measurements
+
+Both open from ☰, for the trainee and in PT mode.
+
+- **Past workouts** lists saved sessions (rows of *Historical Data* with the same date, day and plan), newest first. Open one to change reps, kg, notes or the date, to delete single sets, or to delete the whole workout. Before writing, the app reads the tab again and checks every row is still what it showed; if anything moved (a new save, an edit in the sheet), nothing is written. Deleted rows can only be brought back from the sheet's version history. To add a forgotten set, log it from the Log screen.
+- **Body measurements** adds a row to *Body Data* under the last entry, or corrects one of the recent entries. Weight, waist and neck are required (and hips when *Biological Sex* is Female), because the sheet's body-fat formula needs them. Only the typed columns (Date to Hips) are written: BMI, Body Fat % and the other calculated columns are the sheet's own formulas and are left alone.
+
 ## Plan files (PT mode)
 
 - **Plan tab → ⤓ Export this plan as a file** saves the current plan as a `.json` file. On a phone it opens the share sheet (WhatsApp, Files…); on a computer it downloads.

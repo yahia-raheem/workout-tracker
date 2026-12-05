@@ -329,6 +329,67 @@ def works_offline_after_first_visit(E):
         pg.click('[data-act=tab][data-tab=diet]'); pg.wait_for_selector('.d-nav')
         pg.context.set_offline(False)
 
+def open_menu_item(pg, act):
+    pg.click('#menuBtn'); pg.click(f'[data-act={act}]')
+
+@test
+def past_workouts_edit_and_delete(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card')
+        open_menu_item(pg, 'hx-workouts'); pg.wait_for_selector('.hx-item'); shot(pg, 'past_workouts')
+        n0 = len(book(pg, 'Historical Data'))
+        # open the newest weights workout (skip cardio-only sessions)
+        k = pg.evaluate("HX.sessions.findIndex(s => s.rows.some(r => !isCardioCat(r.category)) && s.rows.length >= 3)")
+        if k >= HX_SHOWN: pg.click('[data-act=hx-more]')
+        pg.click(f'[data-act=hx-open][data-k="{k}"]'); pg.wait_for_selector('.hx-set input')
+        rows = pg.evaluate(f"HX.sessions[{k}].rows.filter(r => !isCardioCat(r.category)).map(r => r.sheetRow)")
+        r1, r2 = rows[0], rows[1]
+        pg.fill(f'input[data-hx=reps][data-r="{r1}"]', '99')
+        assert 'was' in pg.inner_text(f'.hx-set:has(input[data-r="{r1}"]) .hx-was')
+        pg.click(f'[data-act=hx-del][data-r="{r2}"]'); shot(pg, 'past_workout_edit')
+        assert pg.inner_text('[data-act=hx-save]') == 'Save 2 changes'
+        pg.click('[data-act=hx-save]'); pg.wait_for_timeout(100); pg.wait_for_function("!HX.busy")
+        pg.wait_for_selector('.hx-set input'); assert not pg.is_visible('.result.err'), pg.inner_text('#modal')
+        h = book(pg, 'Historical Data')
+        assert len(h) == n0 - 1 and str(h[r1 - 1][7]) == '99', (len(h), n0, h[r1 - 1])
+        # the logger's "Previous" comes from the reloaded sheet
+        assert pg.evaluate("state.model.historyRows.length") == n0 - 1 - 4
+        # guard: if the sheet changes underneath, nothing is written
+        pg.evaluate(f"__demoBook.tabs['Historical Data'][{r1 - 1}][7] = 55")
+        pg.fill(f'input[data-hx=reps][data-r="{r1}"]', '12'); pg.click('[data-act=hx-save]')
+        pg.wait_for_selector('.result.err'); assert 'Nothing was changed' in pg.inner_text('.result.err')
+        assert str(book(pg, 'Historical Data')[r1 - 1][7]) == '55'
+        # delete the whole workout
+        pg.click('[data-act=hx-reload]'); pg.wait_for_selector('.hx-item')
+        pg.click('[data-act=hx-open][data-k="0"]'); pg.wait_for_selector('.hx-set')
+        cnt = pg.evaluate("HX.cur.s.rows.length"); n1 = len(book(pg, 'Historical Data'))
+        pg.click('[data-act=hx-del-all]'); pg.click('[data-act=hx-del-yes]'); pg.wait_for_timeout(100); pg.wait_for_function("!HX.busy"); pg.wait_for_selector('.hx-item')
+        assert len(book(pg, 'Historical Data')) == n1 - cnt
+
+HX_SHOWN = 15
+
+@test
+def body_measurements_add_and_fix(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card')
+        open_menu_item(pg, 'hx-body'); pg.wait_for_selector('#bx-weight')
+        n0 = len(book(pg, 'Body Data'))
+        pg.fill('#bx-weight', '66.4'); pg.click('[data-act=bx-save]')
+        assert 'waist' in pg.inner_text('#bxErr').lower() and len(book(pg, 'Body Data')) == n0
+        pg.fill('#bx-waist', '79'); pg.fill('#bx-neck', '38'); pg.fill('#bx-chest', '980'); pg.click('[data-act=bx-save]')
+        assert 'chest' in pg.inner_text('#bxErr').lower()
+        pg.fill('#bx-chest', '98'); pg.click('[data-act=bx-save]'); pg.wait_for_selector('.result.ok'); shot(pg, 'body_saved')
+        b = book(pg, 'Body Data'); last = b[-1]
+        assert len(b) == n0 + 1 and last[9] == 66.4 and last[3] == 79 and last[2] == 98, last
+        assert len(last) <= 11, 'only the typed columns (B–K) are written'
+        assert pg.evaluate("state.model.rawData.body.length") == n0 + 1
+        # fix it
+        pg.click('[data-act=close]'); row = len(b)
+        pg.click(f'[data-act=bx-edit][data-r="{row}"]'); pg.wait_for_selector('[data-act=bx-cancel]')
+        assert pg.input_value('#bx-weight') == '66.4'
+        pg.fill('#bx-weight', '66.9'); pg.click('[data-act=bx-save]'); pg.wait_for_selector('.result.ok')
+        b = book(pg, 'Body Data'); assert len(b) == n0 + 1 and b[-1][9] == 66.9
+
 # ------------------------------------------------------------------ runner
 def main():
     want = sys.argv[1:]
