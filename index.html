@@ -388,9 +388,10 @@
   .banner.ob { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
   .chip.offline { color: var(--warn); }
   .card-tools { display: flex; align-items: flex-start; gap: 8px; flex: none; }
-  .unit-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
-  .unit-seg button { background: none; border: 0; color: var(--muted); font-size: 12px; font-weight: 700; padding: 6px 9px; }
-  .unit-seg button.on { background: var(--card2); color: var(--text); }
+  /* same height, corners and fill as the ▶ button beside it */
+  .unit-seg { display: inline-flex; height: 40px; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 12px; background: var(--card2); }
+  .unit-seg button { background: none; border: 0; border-radius: 9px; color: var(--muted); font-size: 13px; font-weight: 700; padding: 0 10px; }
+  .unit-seg button.on { background: var(--line); color: var(--text); }
   /* Past workouts and body measurements (history.js) */
   .hx-month { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 16px 0 6px; }
   .hx-item { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 10px; text-align: left; background: var(--card2); border: 1px solid var(--line);
