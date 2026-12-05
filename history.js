@@ -75,28 +75,50 @@ function hxSummary(s) {
 /* ----------------------------------- one workout ----------------------------------- */
 function hxOpen(k) {
   const s = HX.sessions[k]; if (!s) return;
-  HX.cur = { k, s, date: hxIso(hxDate(s.date) || new Date()), vals: new Map(s.rows.map(r => [r.sheetRow, { reps: r.reps, wgt: r.wgt, notes: r.notes }])), del: new Set() };
+  HX.cur = { k, s, date: hxIso(hxDate(s.date) || new Date()), vals: new Map(s.rows.map(r => [r.sheetRow, { reps: r.reps, wgt: r.wgt, notes: r.notes }])), del: new Set(), added: [], seq: 0 };
   renderWorkout(); window.scrollTo({ top: 0 });
+}
+const hxChanged = (r, v) => v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes;
+const hxWas = (r, cardio) => `Changed · was ${[r.reps && `${r.reps} ${cardio ? 'min' : 'reps'}`, !cardio && r.wgt && `${r.wgt} kg`, r.notes && `“${r.notes}”`].filter(Boolean).join(', ') || 'empty'}`;
+// Exercises in order: the saved ones, then any added in this edit.
+function hxGroups() {
+  const c = HX.cur, groups = [];
+  const g = (ex, cat) => { let x = groups.find(y => norm(y.ex) === norm(ex)); if (!x) groups.push(x = { ex, cat, rows: [], added: [] }); return x; };
+  c.s.rows.forEach(r => g(r.exercise, r.category).rows.push(r));
+  c.added.forEach(a => g(a.exercise, a.category).added.push(a));
+  return groups;
 }
 function renderWorkout() {
   const c = HX.cur, s = c.s;
-  const groups = []; s.rows.forEach(r => { let g = groups.find(x => norm(x.ex) === norm(r.exercise)); if (!g) groups.push(g = { ex: r.exercise, cat: r.category, rows: [] }); g.rows.push(r); });
-  const body = groups.map(g => {
-    const cardio = isCardioCat(g.cat);
+  const body = hxGroups().map(g => {
+    const cardio = isCardioCat(g.cat), unit = cardio ? 'round' : 'set';
+    const saved = g.rows.map(r => {
+      const v = c.vals.get(r.sheetRow), gone = c.del.has(r.sheetRow), ch = !gone && hxChanged(r, v);
+      const dis = gone ? 'disabled' : '', id = `data-r="${r.sheetRow}"`;
+      return `<div class="hx-set ${gone ? 'gone' : ''} ${ch ? 'chg' : ''}">
+        <span class="muted">${esc(r.set)}</span>
+        <input inputmode="decimal" data-hx="reps" ${id} value="${esc(v.reps)}" aria-label="Set ${esc(r.set)} ${cardio ? 'minutes' : 'reps'}" ${dis}>
+        ${cardio ? '<span></span>' : `<input inputmode="decimal" data-hx="wgt" ${id} value="${esc(v.wgt)}" aria-label="Set ${esc(r.set)} weight" ${dis}>`}
+        <button class="hx-del" data-act="hx-del" ${id} aria-label="${gone ? 'Keep' : 'Delete'} set ${esc(r.set)}">${gone ? 'Undo' : '🗑'}</button>
+        <input class="hx-note" data-hx="notes" ${id} value="${esc(v.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="Set ${esc(r.set)} note" ${dis}>
+        ${gone ? '<small class="hx-was">Will be deleted</small>' : ch ? `<small class="hx-was">${esc(hxWas(r, cardio))}</small>` : ''}
+      </div>`;
+    }).join('');
+    const added = g.added.map(a => {
+      const id = `data-n="${a.id}"`;
+      return `<div class="hx-set new">
+        <span class="muted">${a.set}</span>
+        <input inputmode="decimal" data-hx="reps" ${id} value="${esc(a.reps)}" placeholder="${cardio ? 'min' : 'reps'}" aria-label="New ${unit} ${a.set} ${cardio ? 'minutes' : 'reps'}">
+        ${cardio ? '<span></span>' : `<input inputmode="decimal" data-hx="wgt" ${id} value="${esc(a.wgt)}" placeholder="kg" aria-label="New ${unit} ${a.set} weight">`}
+        <button class="hx-del" data-act="hx-unadd" ${id} aria-label="Remove new ${unit} ${a.set}">✕</button>
+        <input class="hx-note" data-hx="notes" ${id} value="${esc(a.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="New ${unit} ${a.set} note">
+        <small class="hx-was">New</small>
+      </div>`;
+    }).join('');
     return `<div class="hx-ex"><div class="hx-ex-name">${esc(cap(g.ex))} <span class="muted small">${esc(g.cat)}</span></div>
-      <div class="hx-set head"><span>Set</span><span>${cardio ? 'Min' : 'Reps'}</span><span>${cardio ? '' : 'Kg'}</span><span></span></div>
-      ${g.rows.map(r => {
-        const v = c.vals.get(r.sheetRow), gone = c.del.has(r.sheetRow), ch = !gone && (v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes);
-        const was = ch ? `Changed · was ${[r.reps && `${r.reps} ${cardio ? 'min' : 'reps'}`, !cardio && r.wgt && `${r.wgt} kg`, r.notes && `“${r.notes}”`].filter(Boolean).join(', ') || 'empty'}` : '';
-        return `<div class="hx-set ${gone ? 'gone' : ''} ${ch ? 'chg' : ''}">
-          <span class="muted">${esc(r.set)}</span>
-          <input inputmode="decimal" data-hx="reps" data-r="${r.sheetRow}" value="${esc(v.reps)}" aria-label="Set ${esc(r.set)} ${cardio ? 'minutes' : 'reps'}" ${gone ? 'disabled' : ''}>
-          ${cardio ? '<span></span>' : `<input inputmode="decimal" data-hx="wgt" data-r="${r.sheetRow}" value="${esc(v.wgt)}" aria-label="Set ${esc(r.set)} weight" ${gone ? 'disabled' : ''}>`}
-          <button class="hx-del" data-act="hx-del" data-r="${r.sheetRow}" aria-label="${gone ? 'Keep' : 'Delete'} set ${esc(r.set)}">${gone ? 'Undo' : '🗑'}</button>
-          <input class="hx-note" data-hx="notes" data-r="${r.sheetRow}" value="${esc(v.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="Set ${esc(r.set)} note" ${gone ? 'disabled' : ''}>
-          ${gone ? '<small class="hx-was">Will be deleted</small>' : was ? `<small class="hx-was">${esc(was)}</small>` : ''}
-        </div>`;
-      }).join('')}</div>`;
+      <div class="hx-set head"><span>${cardio ? 'Rnd' : 'Set'}</span><span>${cardio ? 'Min' : 'Reps'}</span><span>${cardio ? '' : 'Kg'}</span><span></span></div>
+      ${saved}${added}
+      <button class="text-btn hx-add" data-act="hx-add-set" data-ex="${esc(g.ex)}" data-cat="${esc(g.cat)}">+ Add ${unit}</button></div>`;
   }).join('');
   const n = hxChanges();
   $('#app').innerHTML = `<div class="panel">
@@ -105,16 +127,37 @@ function renderWorkout() {
     <p class="muted small">${esc(hxFmt(s.date))}${s.plan ? ` · ${esc(s.plan.trim())}` : ''}</p>
     <div class="field"><label for="hxDate">Date</label><input id="hxDate" type="date" data-hx="date" value="${esc(c.date)}"></div>
     ${body}
-    <p class="muted small" style="margin:14px 0 8px">To add a set you forgot, log it from the Log screen.</p>
-    <button class="btn block" data-act="hx-save">${n ? `Save ${n} change${n === 1 ? '' : 's'}` : 'Save changes'}</button>
+    <button class="btn ghost block" data-act="hx-add-ex" style="margin-top:14px">+ Add exercise</button>
+    <button class="btn block" data-act="hx-save" style="margin-top:10px">${n ? `Save ${n} change${n === 1 ? '' : 's'}` : 'Save changes'}</button>
     <button class="btn ghost block hx-danger" data-act="hx-del-all" style="margin-top:10px">Delete this workout</button>
   </div>`;
 }
 function hxChanges() {
   const c = HX.cur; if (!c) return 0;
-  let n = c.del.size + (c.date !== hxIso(hxDate(c.s.date) || new Date(0)) ? 1 : 0);
-  c.s.rows.forEach(r => { if (c.del.has(r.sheetRow)) return; const v = c.vals.get(r.sheetRow); if (v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes) n++; });
+  let n = c.del.size + c.added.length + (c.date !== hxIso(hxDate(c.s.date) || new Date(0)) ? 1 : 0);
+  c.s.rows.forEach(r => { if (!c.del.has(r.sheetRow) && hxChanged(r, c.vals.get(r.sheetRow))) n++; });
   return n;
+}
+// The next set number for an exercise: after its saved sets (deleted ones too, so numbers don't repeat) and the new ones.
+function hxAddSet(ex, cat) {
+  const c = HX.cur, nums = [...c.s.rows.filter(r => norm(r.exercise) === norm(ex)).map(r => parseInt(r.set) || 0), ...c.added.filter(a => norm(a.exercise) === norm(ex)).map(a => a.set)];
+  const last = c.added.filter(a => norm(a.exercise) === norm(ex)).pop() || [...c.s.rows].reverse().find(r => norm(r.exercise) === norm(ex) && !c.del.has(r.sheetRow));
+  const lv = last ? (last.sheetRow ? c.vals.get(last.sheetRow) : last) : null;
+  c.added.push({ id: ++c.seq, exercise: ex, category: cat, set: Math.max(0, ...nums) + 1, reps: '', wgt: isCardioCat(cat) ? '' : (lv?.wgt || ''), notes: '' });
+  renderWorkout();
+  document.querySelector(`[data-hx="reps"][data-n="${c.seq}"]`)?.focus();
+}
+function hxPickExercise() {
+  const m = state.model, cats = m.categories;
+  if (!m.library.length) return toast('The Settings library is empty.');
+  const start = HX.cur.s.day === OTHER && cats.find(isCardioCat) || cats[0];
+  openModal(`<h3>Add an exercise</h3>
+    <p class="muted small" style="margin-top:-6px">It's added to ${esc(HX.cur.s.day || 'this workout')} on ${esc(hxFmt(HX.cur.date))}.</p>
+    <div class="field"><label for="hxCat">Category</label><select id="hxCat">${cats.map(c => `<option ${c === start ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+    <div class="field"><label for="hxEx">Exercise</label><select id="hxEx"></select></div>
+    <div class="row"><button class="btn" data-act="hx-add-ex-ok">Add</button><button class="btn ghost" data-act="close">Cancel</button></div>`);
+  const fill = () => { const c = norm($('#hxCat').value); $('#hxEx').innerHTML = m.library.map((it, i) => ({ it, i })).filter(x => norm(x.it.category) === c).sort((a, b) => a.it.exercise.localeCompare(b.it.exercise)).map(x => `<option value="${x.i}">${esc(x.it.exercise)}</option>`).join(''); };
+  $('#hxCat').addEventListener('change', fill); fill();
 }
 
 /* ----------------------------------- saving ----------------------------------- */
@@ -122,18 +165,20 @@ async function hxSave({ deleteAll = false } = {}) {
   const c = HX.cur; if (!c || HX.busy) return;
   const s = c.s, M = state.model.history.map, H = state.model.history;
   const del = deleteAll ? new Set(s.rows.map(r => r.sheetRow)) : new Set(c.del);
+  const added = deleteAll ? [] : c.added;
   const dateChanged = !deleteAll && c.date !== hxIso(hxDate(s.date) || new Date(0));
   if (!deleteAll) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date) || !hxDate(c.date)) return toast('Pick a date for this workout');
-    for (const r of s.rows) {
-      if (del.has(r.sheetRow)) continue;
-      const v = c.vals.get(r.sheetRow), rp = hxNum(v.reps), wg = hxNum(v.wgt);
-      if (hxBad(rp) || hxBad(wg)) return toast(`${cap(r.exercise)}, set ${r.set}: use numbers only`, 3500);
-      if (rp === '' && wg === '') return toast(`${cap(r.exercise)}, set ${r.set} is empty. Delete the set instead.`, 3500);
-    }
+    const check = (label, v, isNew) => {
+      const rp = hxNum(v.reps), wg = hxNum(v.wgt);
+      if (hxBad(rp) || hxBad(wg)) return `${label}: use numbers only`;
+      if (rp === '' && wg === '') return `${label} is empty. ${isNew ? 'Fill it in or remove it (✕).' : 'Delete the set instead.'}`;
+    };
+    for (const r of s.rows) { if (del.has(r.sheetRow)) continue; const e = check(`${cap(r.exercise)}, set ${r.set}`, c.vals.get(r.sheetRow)); if (e) return toast(e, 3500); }
+    for (const a of added) { const e = check(`${cap(a.exercise)}, new set ${a.set}`, a, true); if (e) return toast(e, 3500); }
   }
-  const upd = s.rows.filter(r => !del.has(r.sheetRow)).filter(r => { const v = c.vals.get(r.sheetRow); return dateChanged || v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes; });
-  if (!upd.length && !del.size) return toast('Nothing changed');
+  const upd = s.rows.filter(r => !del.has(r.sheetRow)).filter(r => dateChanged || hxChanged(r, c.vals.get(r.sheetRow)));
+  if (!upd.length && !del.size && !added.length) return toast('Nothing changed');
   HX.busy = true;
   openModal(`<div class="center" style="padding:18px 0"><div class="spinner"></div><b>${deleteAll ? 'Deleting the workout…' : 'Saving changes…'}</b><p class="muted small">Keep this page open.</p></div>`, { locked: true });
   try {
@@ -146,7 +191,7 @@ async function hxSave({ deleteAll = false } = {}) {
         <button class="btn block" data-act="hx-reload">Reload past workouts</button></div>`, { locked: true });
       return;
     }
-    // 2. Edits first (rows don't move), then deletions from the bottom up.
+    // 2. Edits (rows don't move), then new sets at the end of the tab, then deletions from the bottom up.
     const cols = Object.values(M), minCol = Math.min(...cols), maxCol = Math.max(...cols);
     const data = upd.map(r => {
       const v = c.vals.get(r.sheetRow), row = Array(maxCol - minCol + 1).fill(null);
@@ -154,11 +199,20 @@ async function hxSave({ deleteAll = false } = {}) {
       return { range: `${q(H.title)}!${colLetter(minCol)}${r.sheetRow}:${colLetter(maxCol)}${r.sheetRow}`, values: [row] };
     });
     if (data.length) await hxWriteMany(data);
+    if (added.length) {
+      const plan = state.model.plan || [];
+      await writeRows(added.map(a => {
+        const p = plan.find(x => norm(x.day) === norm(s.day) && norm(x.exercise) === norm(a.exercise));
+        const wgt = hxNum(a.wgt), cardio = isCardioCat(a.category);
+        return { date: c.date, day: s.day, category: a.category, exercise: a.exercise, set: a.set, targetReps: p ? num(p.reps) : '',
+          actualReps: hxNum(a.reps), targetWgt: cardio ? '' : wgt, actualWgt: cardio ? '' : wgt, notes: a.notes.trim(), plan: s.plan };
+      }));
+    }
     if (del.size) await state.ds.deleteRows(state.sheet.id, H.sheetId, [...del]);
     await hxRefreshModel();
-    const what = deleteAll ? 'Workout deleted' : `Saved: ${upd.length ? `${upd.length} set${upd.length === 1 ? '' : 's'} updated` : ''}${upd.length && del.size ? ', ' : ''}${del.size ? `${del.size} deleted` : ''}`;
-    closeModal(); toast(what, 3000);
-    if (deleteAll || del.size === s.rows.length) return renderPastWorkouts(true);
+    const bits = [upd.length && `${upd.length} updated`, added.length && `${added.length} added`, del.size && `${del.size} deleted`].filter(Boolean);
+    closeModal(); toast(deleteAll ? 'Workout deleted' : `Saved: ${bits.join(', ')}`, 3000);
+    if (deleteAll || (del.size === s.rows.length && !added.length)) return renderPastWorkouts(true);
     await renderPastWorkouts(true);
     // reopen the same workout (its rows have new numbers after a deletion)
     const k = HX.sessions.findIndex(x => x.date === c.date && norm(x.day) === norm(s.day) && norm(x.plan) === norm(s.plan));
@@ -312,6 +366,13 @@ document.addEventListener('click', async ev => {
     case 'hx-reauth': try { await requestToken(); closeModal(); toast('Signed in again, tap Save'); } catch (e) { toast(e.message); } break;
     case 'hx-del': { const c = HX.cur, r = Number(t.dataset.r); if (!c) break; c.del.has(r) ? c.del.delete(r) : c.del.add(r); renderWorkout(); break; }
     case 'hx-save': hxSave(); break;
+    case 'hx-add-set': hxAddSet(t.dataset.ex, t.dataset.cat); break;
+    case 'hx-unadd': { const c = HX.cur; if (!c) break; c.added = c.added.filter(a => a.id !== Number(t.dataset.n)); renderWorkout(); break; }
+    case 'hx-add-ex': hxPickExercise(); break;
+    case 'hx-add-ex-ok': {
+      const it = state.model.library[Number($('#hxEx').value)]; if (!it) break;
+      closeModal(); hxAddSet(it.exercise, it.category); break;
+    }
     case 'hx-del-all': {
       const s = HX.cur?.s; if (!s) break;
       openModal(`<h3>Delete this workout?</h3><p>${esc(s.day)} on ${esc(hxFmt(s.date))}: <b>${s.rows.length} row${s.rows.length === 1 ? '' : 's'}</b> will be removed from Historical Data.</p>
@@ -331,15 +392,16 @@ document.addEventListener('input', ev => {
   if (t.dataset.bx) { const el = $('#bxErr'); if (el) el.hidden = true; return; }
   const k = t.dataset.hx, c = HX.cur; if (!k || !c) return;
   if (k === 'date') c.date = t.value;
+  else if (t.dataset.n) { const a = c.added.find(x => x.id === Number(t.dataset.n)); if (a) a[k] = t.value.trim(); }
   else {
     // update this row in place (a redraw would eat the tap on the next field)
     const sr = Number(t.dataset.r), v = c.vals.get(sr), r = c.s.rows.find(x => x.sheetRow === sr), rowEl = t.closest('.hx-set');
     v[k] = t.value.trim();
-    const ch = v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes, cardio = isCardioCat(r.category);
+    const ch = hxChanged(r, v), cardio = isCardioCat(r.category);
     rowEl.classList.toggle('chg', ch);
     let was = rowEl.querySelector('.hx-was');
     if (ch && !was) { was = document.createElement('small'); was.className = 'hx-was'; rowEl.appendChild(was); }
-    if (was) ch ? was.textContent = `Changed · was ${[r.reps && `${r.reps} ${cardio ? 'min' : 'reps'}`, !cardio && r.wgt && `${r.wgt} kg`, r.notes && `“${r.notes}”`].filter(Boolean).join(', ') || 'empty'}` : was.remove();
+    if (was) ch ? was.textContent = hxWas(r, cardio) : was.remove();
   }
   const n = hxChanges(), b = document.querySelector('[data-act="hx-save"]');
   if (b) b.textContent = n ? `Save ${n} change${n === 1 ? '' : 's'}` : 'Save changes';

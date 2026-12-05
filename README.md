@@ -84,7 +84,7 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 
 Both open from ☰, for the trainee and in PT mode.
 
-- **Past workouts** lists saved sessions (rows of *Historical Data* with the same date, day and plan), newest first. Open one to change reps, kg, notes or the date, to delete single sets, or to delete the whole workout. Before writing, the app reads the tab again and checks every row is still what it showed; if anything moved (a new save, an edit in the sheet), nothing is written. Deleted rows can only be brought back from the sheet's version history. To add a forgotten set, log it from the Log screen.
+- **Past workouts** lists saved sessions (rows of *Historical Data* with the same date, day and plan), newest first. Open one to change reps, kg, notes or the date, add sets or exercises you forgot, delete single sets, or delete the whole workout. New sets are added at the end of the tab with the workout's date, day and plan. Before writing, the app reads the tab again and checks every row is still what it showed; if anything moved (a new save, an edit in the sheet), nothing is written. Deleted rows can only be brought back from the sheet's version history.
 - **Body measurements** adds a row to *Body Data* under the last entry, or corrects one of the recent entries. Weight, waist and neck are required (and hips when *Biological Sex* is Female), because the sheet's body-fat formula needs them. Only the typed columns (Date to Hips) are written: BMI, Body Fat % and the other calculated columns are the sheet's own formulas and are left alone.
 
 ## Plan files (PT mode)

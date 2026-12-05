@@ -401,6 +401,9 @@
   .hx-set.chg input:not(.hx-note) { border-color: var(--warn); }
   .hx-set.gone input { opacity: .4; text-decoration: line-through; }
   .hx-set.gone .hx-was { color: var(--err); }
+  .hx-set.new input:not(.hx-note) { border-color: var(--accent); }
+  .hx-set.new .hx-was { color: var(--accent); }
+  .hx-add { margin-top: 4px; font-size: 14px; }
   .hx-del { background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 0; color: var(--muted); font-size: 13px; }
   .hx-danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); }
   .bx-err { color: var(--err); margin: 4px 0 10px; }
@@ -595,7 +598,7 @@ const fileSlug = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-
 async function ensureToken() { if (!DEMO && !tokenValid()) await requestToken(); }
 
 // The app's own scripts are versioned (tools/stamp.py) so the service worker can keep them safely.
-const APP_VERSION = '03a0a0cce2';
+const APP_VERSION = 'fff911cdd4';
 // Lazy scripts depend on progress.js / rest.js, which load at the end of the page: when they come
 // from the cache they can arrive first, so they wait until the page has finished loading.
 const pageReady = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r, { once: true }) : r());
@@ -1766,8 +1769,8 @@ $('#menuBtn').addEventListener('click', showMenu);
   catch (e) { renderSignin(e.message); }
 })();
 </script>
-<script src="progress.js?v=03a0a0cce2"></script>
-<script src="rest.js?v=03a0a0cce2"></script>
-<script src="install.js?v=03a0a0cce2"></script>
+<script src="progress.js?v=fff911cdd4"></script>
+<script src="rest.js?v=fff911cdd4"></script>
+<script src="install.js?v=fff911cdd4"></script>
 </body>
 </html>

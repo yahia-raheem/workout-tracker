@@ -359,8 +359,26 @@ def past_workouts_edit_and_delete(E):
         pg.fill(f'input[data-hx=reps][data-r="{r1}"]', '12'); pg.click('[data-act=hx-save]')
         pg.wait_for_selector('.result.err'); assert 'Nothing was changed' in pg.inner_text('.result.err')
         assert str(book(pg, 'Historical Data')[r1 - 1][7]) == '55'
-        # delete the whole workout
+        # add a set and a new exercise to an old workout
         pg.click('[data-act=hx-reload]'); pg.wait_for_selector('.hx-item')
+        k = pg.evaluate("HX.sessions.findIndex(s => s.day === 'upper A')")
+        while not pg.is_visible(f'[data-act=hx-open][data-k="{k}"]'): pg.click('[data-act=hx-more]')
+        pg.click(f'[data-act=hx-open][data-k="{k}"]'); pg.wait_for_selector('.hx-set input')
+        date = pg.evaluate("HX.cur.date"); n2 = len(book(pg, 'Historical Data'))
+        ex0 = pg.evaluate("HX.cur.s.rows[1].exercise"); sets0 = pg.evaluate(f"HX.cur.s.rows.filter(r => r.exercise === {json.dumps(ex0)}).length")
+        pg.click(f'[data-act=hx-add-set][data-ex="{ex0}"]'); pg.keyboard.type('8')
+        pg.click('[data-act=hx-add-ex]'); pg.select_option('#hxCat', label='core'); pg.select_option('#hxEx', label='plank'); pg.click('[data-act=hx-add-ex-ok]')
+        pg.click('[data-act=hx-save]'); assert 'empty' in pg.inner_text('#toast') if pg.is_visible('#toast') else True
+        n = pg.evaluate("HX.cur.seq"); pg.fill(f'input[data-hx=reps][data-n="{n}"]', '45'); shot(pg, 'past_workout_add')
+        assert pg.inner_text('[data-act=hx-save]') == 'Save 2 changes'
+        pg.click('[data-act=hx-save]'); pg.wait_for_timeout(100); pg.wait_for_function("!HX.busy"); pg.wait_for_selector('.hx-set input')
+        h = book(pg, 'Historical Data'); new = h[-2:]
+        assert len(h) == n2 + 2, (len(h), n2)
+        assert new[0][1] == date and new[0][2] == 'upper A' and new[0][4] == ex0 and new[0][5] == sets0 + 1 and new[0][7] == 8, new[0]
+        assert new[1][4] == 'plank' and new[1][5] == 1 and new[1][7] == 45 and new[1][11] == pg.evaluate("HX.cur.s.plan"), new[1]
+        assert pg.evaluate("HX.cur.s.rows.length") >= 2 and pg.evaluate("HX.cur.s.rows.some(r => r.exercise === 'plank')")
+        # delete the whole workout
+        pg.click('[data-act=hx-back]'); pg.wait_for_selector('.hx-item')
         pg.click('[data-act=hx-open][data-k="0"]'); pg.wait_for_selector('.hx-set')
         cnt = pg.evaluate("HX.cur.s.rows.length"); n1 = len(book(pg, 'Historical Data'))
         pg.click('[data-act=hx-del-all]'); pg.click('[data-act=hx-del-yes]'); pg.wait_for_timeout(100); pg.wait_for_function("!HX.busy"); pg.wait_for_selector('.hx-item')
