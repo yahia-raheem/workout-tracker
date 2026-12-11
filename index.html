@@ -387,6 +387,12 @@
   code { background: var(--card2); padding: 1px 6px; border-radius: 6px; font-size: 13px; }
   .banner.ob { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
   .chip.offline { color: var(--warn); }
+  .type-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .type-chips button { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .type-chips button.on { background: var(--line); color: var(--text); border-color: transparent; }
+  .set-done.t-w:not(.on) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+  .set-done.t-d:not(.on) { color: #6aa8ff; border-color: color-mix(in srgb, #6aa8ff 55%, transparent); }
+  .set-done.t-xf:not(.on) { color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
   .swapped { font-size: 14px; color: var(--muted); margin: 2px 0 4px; }
   .swapped .text-btn { font-size: 14px; padding: 0; }
   .card-tools { display: flex; align-items: flex-start; gap: 8px; flex: none; }
@@ -405,7 +411,9 @@
   .hx-set { display: grid; grid-template-columns: 30px 1fr 1fr 52px; gap: 8px; align-items: center; padding: 4px 0; }
   .hx-set.head { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); padding-bottom: 0; }
   .hx-set input { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; color: var(--text); text-align: center; }
-  .hx-set .hx-note { grid-column: 2 / 5; text-align: start; font-size: 14px; }
+  .hx-set .hx-meta { grid-column: 2 / 5; display: flex; gap: 8px; }
+  .hx-set .hx-note { flex: 1; min-width: 0; text-align: start; font-size: 14px; }
+  .hx-type { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 0 8px; font-size: 14px; }
   .hx-set .hx-was { grid-column: 2 / 5; color: var(--warn); font-size: 12px; }
   .hx-set.chg input:not(.hx-note) { border-color: var(--warn); }
   .hx-set.gone input { opacity: .4; text-decoration: line-through; }
@@ -528,9 +536,10 @@ const SCHEMA = {
   history: { tab: 'Historical Data', label: 'Historical Data',
     cols: { date: /^date/, day: /^day$/, category: /^category$/, exercise: /^exercise$/, set: /^set( ?#| no\.?)?$/,
             targetReps: /^target reps?$/, actualReps: /^actual reps?$/, targetWgt: /^target (wgt|weight)/,
-            actualWgt: /^actual (wgt|weight)/, notes: /^notes?$/, plan: /^plan( name)?$/ },
+            actualWgt: /^actual (wgt|weight)/, notes: /^notes?$/, plan: /^plan( name)?$/, setType: /^set ?type$/ },
     names: { date: 'Date', day: 'Day', category: 'Category', exercise: 'Exercise', set: 'Set', targetReps: 'Target Reps',
-             actualReps: 'Actual Reps', targetWgt: 'Target Wgt', actualWgt: 'Actual Wgt', notes: 'Notes', plan: 'Plan Name' },
+             actualReps: 'Actual Reps', targetWgt: 'Target Wgt', actualWgt: 'Actual Wgt', notes: 'Notes', plan: 'Plan Name', setType: 'Set Type' },
+    // setType is optional: added by the app (in the next empty column) the first time a set is tagged
     required: ['date', 'day', 'category', 'exercise', 'set', 'targetReps', 'actualReps', 'targetWgt', 'actualWgt', 'notes', 'plan'] },
 };
 
@@ -618,7 +627,7 @@ const fileSlug = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-
 async function ensureToken() { if (!DEMO && !tokenValid()) await requestToken(); }
 
 // The app's own scripts are versioned (tools/stamp.py) so the service worker can keep them safely.
-const APP_VERSION = '525457a33d';
+const APP_VERSION = '07e3a6bba7';
 // Lazy scripts depend on progress.js / rest.js, which load at the end of the page: when they come
 // from the cache they can arrive first, so they wait until the page has finished loading.
 const pageReady = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r, { once: true }) : r());
@@ -664,7 +673,7 @@ const GoogleSource = {
     // Dashboard/chart tabs aren't grids and have no gridProperties, so skip them.
     return { title: j.properties.title, sheets: (j.sheets || [])
       .filter(s => !s.properties.sheetType || s.properties.sheetType === 'GRID')
-      .map(s => ({ title: s.properties.title, sheetId: s.properties.sheetId, rowCount: s.properties.gridProperties?.rowCount ?? 0 })) };
+      .map(s => ({ title: s.properties.title, sheetId: s.properties.sheetId, rowCount: s.properties.gridProperties?.rowCount ?? 0, columnCount: s.properties.gridProperties?.columnCount ?? 26 })) };
   },
   async batchGet(id, ranges) {
     const qs = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
@@ -679,6 +688,15 @@ const GoogleSource = {
   },
   async addRows(id, sheetId, n) {
     await gfetch(`${SHEETS}${id}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests: [{ appendDimension: { sheetId, dimension: 'ROWS', length: n } }] }) });
+  },
+  async addColumns(id, sheetId, n) {
+    await gfetch(`${SHEETS}${id}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests: [{ appendDimension: { sheetId, dimension: 'COLUMNS', length: n } }] }) });
+  },
+  // Formulas as typed (a cell with a formula that shows nothing still counts as used).
+  async batchGetFormulas(id, ranges) {
+    const qs = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
+    const j = await gfetch(`${SHEETS}${id}/values:batchGet?${qs}&valueRenderOption=FORMULA`);
+    return (j.valueRanges || []).map(v => v.values || []);
   },
   // RAW stores text exactly as typed (a comment starting with "=" stays text); USER_ENTERED parses dates.
   async update(id, range, values, input = 'USER_ENTERED') {
@@ -718,7 +736,7 @@ const outbox = () => store.get(OB_KEY(), []);
 // fetch() rejects with a TypeError when the request can't go out at all (no signal, dropped connection)
 // (Chrome: "Failed to fetch", Safari: "Load failed", Firefox: "NetworkError…"); other TypeErrors are bugs, not signal.
 const isNetErr = e => e instanceof OfflineError || !navigator.onLine || (e instanceof TypeError && /failed to fetch|load failed|networkerror|network connection/i.test(e.message));
-const histOf = r => ({ date: r.date, exercise: r.exercise, set: String(r.set), reps: String(r.actualReps), wgt: String(r.actualWgt), notes: r.notes, day: r.day, plan: r.plan, category: r.category });
+const histOf = r => ({ date: r.date, exercise: r.exercise, set: String(r.set), reps: String(r.actualReps), wgt: String(r.actualWgt), notes: r.notes, day: r.day, plan: r.plan, category: r.category, type: r.setType || '' });
 let obFlushing = false;
 function needsSignIn() { return state.offline || (state.ds === GoogleSource && !tokenValid()); }
 function outboxBanHTML() {
@@ -859,7 +877,7 @@ function findHeader(rows, spec) {
 function parseWorkbook(meta, raw, tabs) {
   const checks = [];
   const add = (level, msg, detail) => checks.push({ level, msg, detail });
-  const m = { title: meta.title, plan: [], days: [], planName: '', cardioTarget: null, library: [], libByName: new Map(), libCats: new Map(), categories: [], history: null, historyRows: [], prev: new Map() };
+  const m = { title: meta.title, plan: [], days: [], planName: '', cardioTarget: null, library: [], libByName: new Map(), libCats: new Map(), categories: [], history: null, historyRows: [], prev: new Map(), lastSess: new Map() };
 
   // --- tabs exist
   for (const key of Object.keys(SCHEMA)) {
@@ -952,20 +970,49 @@ function parseWorkbook(meta, raw, tabs) {
       raw.history.slice(h.row + 1).forEach(r => {
         const ex = String(r[h.map.exercise] ?? '').trim(); if (!ex) return;
         addHistory(m, { date: r[h.map.date] ?? '', exercise: ex, set: String(r[h.map.set] ?? '').trim(), reps: String(r[h.map.actualReps] ?? '').trim(), wgt: String(r[h.map.actualWgt] ?? '').trim(), notes: String(r[h.map.notes] ?? '').trim(),
-          day: String(r[h.map.day] ?? '').trim(), plan: String(r[h.map.plan] ?? '').trim(), category: String(r[h.map.category] ?? '').trim() });
+          day: String(r[h.map.day] ?? '').trim(), plan: String(r[h.map.plan] ?? '').trim(), category: String(r[h.map.category] ?? '').trim(),
+          type: 'setType' in h.map ? setTypeOf(r[h.map.setType]) : '' });
       });
       const last = m.historyRows.length ? m.historyRows[m.historyRows.length - 1].date : null;
       add('ok', `Historical Data: ${m.historyRows.length} logged sets${last ? `, last entry ${last}` : ''}. New sets will be added below them.`);
+      if (!('setType' in h.map)) add('ok', 'Historical Data has no Set Type column yet. It will be added in the next empty column the first time a set is tagged warm-up, drop or failure.');
     }
   }
   return { model: m, checks };
 }
 
 function addHistory(m, r) {
+  r.type = r.type || '';
   m.historyRows.push(r);
   m.prev.set(`${norm(r.exercise)}|${r.set}`, r);   // later rows overwrite → "most recent"
+  // the exercise's most recent session, set by set (a set added later to an older workout doesn't replace it)
+  const k = norm(r.exercise), sk = `${r.date}|${norm(r.day)}`, cur = m.lastSess.get(k);
+  if (!cur || (cur.key !== sk && String(r.date) >= String(cur.date))) m.lastSess.set(k, { key: sk, date: r.date, rows: [r] });
+  else if (cur.key === sk) cur.rows.push(r);
 }
 const prevFor = (ex, setNo) => state.model.prev.get(`${norm(ex)}|${setNo}`) || null;
+
+/* Set types: '' (normal), 'warm-up', 'drop', 'failure'. Stored in the optional Set Type column. */
+const SET_TYPES = [['', 'Normal'], ['warm-up', 'Warm-up'], ['drop', 'Drop'], ['failure', 'Failure']];
+const setTypeOf = v => { const t = norm(v); return /^warm/.test(t) ? 'warm-up' : /^drop/.test(t) ? 'drop' : /^fail/.test(t) ? 'failure' : ''; };
+const setClass = t => t === 'warm-up' ? 'w' : t === 'drop' ? 'd' : 'x';          // failure sets are working sets
+const typeLetter = t => ({ 'warm-up': 'W', drop: 'D', failure: 'F' })[t] || '';
+// Previous for set j of a card: the same kind of set, in the same order, from the exercise's last session
+// (so a warm-up is compared with last time's warm-up, and set 1 with last time's first working set).
+function prevOf(e, j) {
+  const L = state.model.lastSess.get(norm(e.exercise)), cls = setClass(e.sets[j]?.type);
+  const ord = e.sets.slice(0, j).filter(x => setClass(x.type) === cls).length;
+  const hit = L?.rows.filter(r => setClass(r.type) === cls)[ord];
+  if (hit) return hit;
+  if (cls !== 'x') return null;
+  const old = prevFor(e.exercise, ord + 1);                     // older sessions, by set number
+  return old && setClass(old.type) === 'x' ? old : null;
+}
+// The number on a set's circle: working sets count 1, 2, 3…; tagged sets show their letter.
+function setLabel(e, j) {
+  const t = e.sets[j].type; if (t) return typeLetter(t);
+  return e.sets.slice(0, j).filter(x => !x.type).length + 1;
+}
 const libVideo = ex => state.model.libByName.get(norm(ex))?.video || '';
 
 /* ============================ cardio & Other sessions ============================ */
@@ -1380,23 +1427,41 @@ function collectRows(when) {
   const rows = [];
   for (const e of state.entries) e.sets.forEach((s, j) => {
     if (!isFilled(s)) return;
-    const p = prevFor(e.exercise, j + 1);
+    const p = prevOf(e, j);
     const wgt = toKg(s.wgt, unitOf(e));
     const ts = targetFor(e)?.sets[j], pt = tgtFilled(ts);      // the PT's target for this set, when there is one
     rows.push({ date: when, day: state.day, category: e.category, exercise: e.exercise, set: j + 1,
       targetReps: pt && str(ts.reps) ? num(ts.reps) : num(e.targetReps), actualReps: num(s.reps),
       targetWgt: isCardio(e) ? '' : pt && str(ts.wgt) ? num(ts.wgt) : p && String(p.wgt).trim() !== '' ? num(p.wgt) : wgt,   // otherwise last session's weight for this set
-      actualWgt: wgt, notes: [(s.note || '').trim(), pt ? 'PT target' : '', e.swappedFrom ? `instead of ${e.swappedFrom.exercise}` : ''].filter(Boolean).join(' · '), plan: state.model.planName });
+      actualWgt: wgt, notes: [(s.note || '').trim(), pt ? 'PT target' : '', e.swappedFrom ? `instead of ${e.swappedFrom.exercise}` : ''].filter(Boolean).join(' · '), plan: state.model.planName,
+      setType: isCardio(e) ? '' : s.type || '' });
   });
   return rows;
 }
 
+// Set Type column: only needed once a set is tagged. If the tab doesn't have it, its header goes in the
+// first column after the last header that is empty in every row (formulas count as used), so no
+// existing column moves and nothing the sheet's dashboards read changes.
+async function ensureSetTypeCol(id, tab) {
+  const H = state.model.history, cc = tab.columnCount || 26;
+  const read = (state.ds.batchGetFormulas || state.ds.batchGet).bind(state.ds);
+  const [all] = await read(id, [`${q(tab.title)}!A1:${colLetter(cc - 1)}`]);
+  const found = (all[H.headerRow] || []).findIndex(c => /^set ?type$/.test(norm(c)));
+  if (found >= 0) { H.map.setType = found; return; }
+  let c = Math.max(...Object.values(H.map)) + 1;
+  while (all.some(r => String(r?.[c] ?? '').trim() !== '')) c++;
+  if (c >= cc) await state.ds.addColumns(id, tab.sheetId, c - cc + 1);
+  await state.ds.update(id, `${q(tab.title)}!${colLetter(c)}${H.headerRow + 1}`, [['Set Type']]);
+  H.map.setType = c;
+}
+
 async function writeRows(objs, { checkDuplicate = false } = {}) {
   const H = state.model.history, id = state.sheet.id;
-  const cols = Object.values(H.map), minCol = Math.min(...cols), maxCol = Math.max(...cols);
   // Re-read the tab right before writing so we append after the true last row.
   const meta = await state.ds.meta(id);
   const tab = meta.sheets.find(s => s.sheetId === H.sheetId) || meta.sheets.find(s => s.title === H.title);
+  if (objs.some(o => o.setType) && !('setType' in H.map)) await ensureSetTypeCol(id, tab);
+  const cols = Object.values(H.map), minCol = Math.min(...cols), maxCol = Math.max(...cols);
   const [fresh] = await state.ds.batchGet(id, [`${q(tab.title)}!A1:${colLetter(maxCol)}`]);
   const lastUsed = Math.max(fresh.length, H.headerRow + 1);          // 1-based
   if (checkDuplicate && fresh.length - H.headerRow - 1 >= objs.length) {
@@ -1627,7 +1692,7 @@ function cardioCardHTML(e, i) {
     <div class="sets">
       <div class="set-row head cardio-row"><span class="center">#</span><span>Previous</span><span class="center">Minutes</span><span>Details</span><span></span></div>
       ${e.sets.map((s, j) => {
-        const p = prevFor(e.exercise, j + 1), a = `data-i="${i}" data-j="${j}"`;
+        const p = prevOf(e, j), a = `data-i="${i}" data-j="${j}"`;
         const prevTxt = p ? `${p.reps || '–'} min${p.notes ? ' · ' + p.notes : ''}` : '—';
         return `<div class="set-row cardio-row ${isFilled(s) ? 'done' : ''}" ${a}>
           <button class="set-done ${s.done ? 'on' : ''}" data-act="done" ${a} aria-pressed="${s.done ? 'true' : 'false'}" aria-label="Round ${j + 1} ${s.done ? 'done, tap to undo' : 'not done, tap when finished'}">${s.done ? '✓' : j + 1}</button>
@@ -1646,8 +1711,8 @@ function cardioCardHTML(e, i) {
   </section>`;
 }
 function setHTML(e, i, s, j) {
-  const p = prevFor(e.exercise, j + 1), u = unitOf(e);
-  const prevTxt = p ? `${p.reps || '–'} @ ${kgTo(p.wgt, u) || 0}${p.notes ? ' · ' + p.notes : ''}` : '—';
+  const p = prevOf(e, j), u = unitOf(e);
+  const prevTxt = p ? `${p.type ? typeLetter(p.type) + ' ' : ''}${p.reps || '–'} @ ${kgTo(p.wgt, u) || 0}${p.notes ? ' · ' + p.notes : ''}` : '—';
   const a = `data-i="${i}" data-j="${j}"`;
   const ts = targetFor(e)?.sets[j], hasT = tgtFilled(ts);
   const chg = hasT && state.tgtChanged.has(`${norm(e.exercise)}|${j}`);
@@ -1655,14 +1720,16 @@ function setHTML(e, i, s, j) {
     ? `<button class="ptcell ${chg ? 'chg' : ''}" data-act="pt-fill" ${a} title="Copy your PT's target into this set" aria-label="PT target for set ${j + 1}: ${esc(tgtText(ts, u))}. Tap to copy."><b>${esc(tgtText(ts, u))}</b><small>prev ${esc(prevTxt)}</small></button>`
     : `<button class="prev" data-act="fill" ${a} ${p ? '' : 'disabled'} title="${p ? 'Copy into this set' : 'No previous data'}">${esc(prevTxt)}</button>`;
   return `<div class="set-row ${isFilled(s) ? 'done' : ''}" ${a}>
-      <button class="set-done ${s.done ? 'on' : ''}" data-act="done" ${a} aria-pressed="${s.done ? 'true' : 'false'}" aria-label="Set ${j + 1} ${s.done ? 'done, tap to undo' : 'not done, tap when finished'}">${s.done ? '✓' : j + 1}</button>
+      <button class="set-done ${s.done ? 'on' : ''} ${s.type ? 't-' + setClass(s.type) + (s.type === 'failure' ? 'f' : '') : ''}" data-act="done" ${a} aria-pressed="${s.done ? 'true' : 'false'}" aria-label="Set ${j + 1}${s.type ? ` (${s.type})` : ''} ${s.done ? 'done, tap to undo' : 'not done, tap when finished'}">${s.done ? '✓' : setLabel(e, j)}</button>
       ${cell}
       <input inputmode="numeric" data-f="reps" ${a} value="${esc(s.reps)}" placeholder="${esc(hasT && str(ts.reps) ? ts.reps : e.targetReps)}" aria-label="Set ${j + 1} reps">
       <input inputmode="decimal" data-f="wgt" ${a} value="${esc(s.wgt)}" placeholder="${esc(kgTo(hasT && str(ts.wgt) ? ts.wgt : (p?.wgt ?? ''), u))}" aria-label="Set ${j + 1} weight in ${u}">
-      <button class="icon-btn small ${s.note ? 'on' : ''}" data-act="note" ${a} aria-label="Note for set ${j + 1}">✎</button>
+      <button class="icon-btn small ${s.note || s.type ? 'on' : ''}" data-act="note" ${a} aria-label="Set ${j + 1} type and note">✎</button>
     </div>
     ${ts && str(ts.note) ? `<div class="ptnote" dir="auto">🧑‍🏫 ${esc(ts.note)}</div>` : ''}
-    ${s.showNote || s.note ? `<div class="set-note"><input data-f="note" ${a} value="${esc(s.note)}" placeholder="Note for set ${j + 1} (e.g. Failure)" dir="auto"></div>` : ''}`;
+    ${s.showNote || s.note || s.type ? `<div class="set-note">
+      <div class="type-chips" role="group" aria-label="Set ${j + 1} type">${SET_TYPES.map(([v, l]) => `<button class="${(s.type || '') === v ? 'on' : ''}" data-act="set-type" data-t="${v}" ${a} aria-pressed="${(s.type || '') === v}">${l}</button>`).join('')}</div>
+      <input data-f="note" ${a} value="${esc(s.note)}" placeholder="Note for this set" dir="auto"></div>` : ''}`;
 }
 function rerenderCard(i) {
   const el = document.getElementById('card-' + i);
@@ -1839,7 +1906,7 @@ document.addEventListener('click', async ev => {
       break;
     case 'video': showVideo(e); break;
     case 'fill': {
-      const p = prevFor(e.exercise, j + 1); if (!p) break;
+      const p = prevOf(e, j); if (!p) break;
       e.sets[j].reps = p.reps;
       if (isCardio(e)) e.sets[j].note = p.notes || ''; else e.sets[j].wgt = kgTo(p.wgt, unitOf(e));
       rerenderCard(i); saveDraft(); break;
@@ -1857,14 +1924,15 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'pt-refresh': refreshTargets(true); break;
-    case 'note': e.sets[j].showNote = !e.sets[j].showNote || !!e.sets[j].note; rerenderCard(i);
+    case 'set-type': e.sets[j].type = t.dataset.t; e.sets[j].showNote = true; rerenderCard(i); saveDraft(); break;
+    case 'note': e.sets[j].showNote = !e.sets[j].showNote || !!e.sets[j].note || !!e.sets[j].type; rerenderCard(i);
       document.querySelector(`.set-note input[data-i="${i}"][data-j="${j}"]`)?.focus(); break;
     case 'done': {
       const st = e.sets[j];
       if (!st.done) {
         // Ticking an empty set fills in the plan's reps and last time's weight.
         // With PT targets, those numbers are used instead.
-        const p = prevFor(e.exercise, j + 1), ts = targetFor(e)?.sets[j];
+        const p = prevOf(e, j), ts = targetFor(e)?.sets[j];
         if (String(st.reps).trim() === '' && ts && str(ts.reps)) st.reps = str(ts.reps);
         if (String(st.wgt).trim() === '' && ts && str(ts.wgt)) st.wgt = kgTo(ts.wgt, unitOf(e));
         if (String(st.reps).trim() === '' && /^\d+(\.\d+)?$/.test(String(e.targetReps).trim())) st.reps = String(e.targetReps).trim();
@@ -1959,8 +2027,8 @@ $('#menuBtn').addEventListener('click', showMenu);
   catch (e) { canOffline ? openOffline(last, cache) : renderSignin(e.message); }
 })();
 </script>
-<script src="progress.js?v=525457a33d"></script>
-<script src="rest.js?v=525457a33d"></script>
-<script src="install.js?v=525457a33d"></script>
+<script src="progress.js?v=07e3a6bba7"></script>
+<script src="rest.js?v=07e3a6bba7"></script>
+<script src="install.js?v=07e3a6bba7"></script>
 </body>
 </html>

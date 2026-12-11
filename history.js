@@ -33,7 +33,7 @@ async function hxLoad() {
     const key = `${date}|${norm(day)}|${norm(plan)}`;
     if (!by.has(key)) by.set(key, { key, date, day, plan, rows: [] });
     by.get(key).rows.push({ sheetRow: i + 1, category: String(r[M.category] ?? '').trim(), exercise: ex, set: String(r[M.set] ?? '').trim(),
-      reps: hxClean(r[M.actualReps]), wgt: hxClean(r[M.actualWgt]), notes: String(r[M.notes] ?? '').trim(), print: hxPrint(r, M) });
+      reps: hxClean(r[M.actualReps]), wgt: hxClean(r[M.actualWgt]), notes: String(r[M.notes] ?? '').trim(), type: 'setType' in M ? setTypeOf(r[M.setType]) : '', print: hxPrint(r, M) });
   });
   HX.sessions = [...by.values()].sort((a, b) => ((hxDate(b.date) || 0) - (hxDate(a.date) || 0)) || (b.rows[0].sheetRow - a.rows[0].sheetRow));
 }
@@ -75,11 +75,12 @@ function hxSummary(s) {
 /* ----------------------------------- one workout ----------------------------------- */
 function hxOpen(k) {
   const s = HX.sessions[k]; if (!s) return;
-  HX.cur = { k, s, date: hxIso(hxDate(s.date) || new Date()), vals: new Map(s.rows.map(r => [r.sheetRow, { reps: r.reps, wgt: r.wgt, notes: r.notes }])), del: new Set(), added: [], seq: 0 };
+  HX.cur = { k, s, date: hxIso(hxDate(s.date) || new Date()), vals: new Map(s.rows.map(r => [r.sheetRow, { reps: r.reps, wgt: r.wgt, notes: r.notes, type: r.type }])), del: new Set(), added: [], seq: 0 };
   renderWorkout(); window.scrollTo({ top: 0 });
 }
-const hxChanged = (r, v) => v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes;
-const hxWas = (r, cardio) => `Changed · was ${[r.reps && `${r.reps} ${cardio ? 'min' : 'reps'}`, !cardio && r.wgt && `${r.wgt} kg`, r.notes && `“${r.notes}”`].filter(Boolean).join(', ') || 'empty'}`;
+const hxChanged = (r, v) => v.reps !== r.reps || v.wgt !== r.wgt || v.notes !== r.notes || (v.type || '') !== (r.type || '');
+const hxWas = (r, cardio) => `Changed · was ${[r.type, r.reps && `${r.reps} ${cardio ? 'min' : 'reps'}`, !cardio && r.wgt && `${r.wgt} kg`, r.notes && `“${r.notes}”`].filter(Boolean).join(', ') || 'empty'}`;
+const hxTypeSel = (v, attrs, cardio) => cardio ? '' : `<select class="hx-type" data-hx="type" ${attrs} aria-label="Set type">${SET_TYPES.map(([t, l]) => `<option value="${t}" ${(v || '') === t ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
 // Exercises in order: the saved ones, then any added in this edit.
 function hxGroups() {
   const c = HX.cur, groups = [];
@@ -100,7 +101,7 @@ function renderWorkout() {
         <input inputmode="decimal" data-hx="reps" ${id} value="${esc(v.reps)}" aria-label="Set ${esc(r.set)} ${cardio ? 'minutes' : 'reps'}" ${dis}>
         ${cardio ? '<span></span>' : `<input inputmode="decimal" data-hx="wgt" ${id} value="${esc(v.wgt)}" aria-label="Set ${esc(r.set)} weight" ${dis}>`}
         <button class="hx-del" data-act="hx-del" ${id} aria-label="${gone ? 'Keep' : 'Delete'} set ${esc(r.set)}">${gone ? 'Undo' : '🗑'}</button>
-        <input class="hx-note" data-hx="notes" ${id} value="${esc(v.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="Set ${esc(r.set)} note" ${dis}>
+        <div class="hx-meta">${hxTypeSel(v.type, `${id} ${dis}`, cardio)}<input class="hx-note" data-hx="notes" ${id} value="${esc(v.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="Set ${esc(r.set)} note" ${dis}></div>
         ${gone ? '<small class="hx-was">Will be deleted</small>' : ch ? `<small class="hx-was">${esc(hxWas(r, cardio))}</small>` : ''}
       </div>`;
     }).join('');
@@ -111,7 +112,7 @@ function renderWorkout() {
         <input inputmode="decimal" data-hx="reps" ${id} value="${esc(a.reps)}" placeholder="${cardio ? 'min' : 'reps'}" aria-label="New ${unit} ${a.set} ${cardio ? 'minutes' : 'reps'}">
         ${cardio ? '<span></span>' : `<input inputmode="decimal" data-hx="wgt" ${id} value="${esc(a.wgt)}" placeholder="kg" aria-label="New ${unit} ${a.set} weight">`}
         <button class="hx-del" data-act="hx-unadd" ${id} aria-label="Remove new ${unit} ${a.set}">✕</button>
-        <input class="hx-note" data-hx="notes" ${id} value="${esc(a.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="New ${unit} ${a.set} note">
+        <div class="hx-meta">${hxTypeSel(a.type, id, cardio)}<input class="hx-note" data-hx="notes" ${id} value="${esc(a.notes)}" placeholder="${cardio ? 'Details (distance, level…)' : 'Note'}" aria-label="New ${unit} ${a.set} note"></div>
         <small class="hx-was">New</small>
       </div>`;
     }).join('');
@@ -143,7 +144,7 @@ function hxAddSet(ex, cat) {
   const c = HX.cur, nums = [...c.s.rows.filter(r => norm(r.exercise) === norm(ex)).map(r => parseInt(r.set) || 0), ...c.added.filter(a => norm(a.exercise) === norm(ex)).map(a => a.set)];
   const last = c.added.filter(a => norm(a.exercise) === norm(ex)).pop() || [...c.s.rows].reverse().find(r => norm(r.exercise) === norm(ex) && !c.del.has(r.sheetRow));
   const lv = last ? (last.sheetRow ? c.vals.get(last.sheetRow) : last) : null;
-  c.added.push({ id: ++c.seq, exercise: ex, category: cat, set: Math.max(0, ...nums) + 1, reps: '', wgt: isCardioCat(cat) ? '' : (lv?.wgt || ''), notes: '' });
+  c.added.push({ id: ++c.seq, exercise: ex, category: cat, set: Math.max(0, ...nums) + 1, reps: '', wgt: isCardioCat(cat) ? '' : (lv?.wgt || ''), notes: '', type: '' });
   renderWorkout();
   document.querySelector(`[data-hx="reps"][data-n="${c.seq}"]`)?.focus();
 }
@@ -192,10 +193,15 @@ async function hxSave({ deleteAll = false } = {}) {
       return;
     }
     // 2. Edits (rows don't move), then new sets at the end of the tab, then deletions from the bottom up.
+    if (!('setType' in M) && upd.some(r => c.vals.get(r.sheetRow).type)) {
+      const meta = await state.ds.meta(state.sheet.id);
+      await ensureSetTypeCol(state.sheet.id, meta.sheets.find(t => t.sheetId === H.sheetId));
+    }
     const cols = Object.values(M), minCol = Math.min(...cols), maxCol = Math.max(...cols);
     const data = upd.map(r => {
       const v = c.vals.get(r.sheetRow), row = Array(maxCol - minCol + 1).fill(null);
       row[M.date - minCol] = c.date; row[M.actualReps - minCol] = hxNum(v.reps); row[M.actualWgt - minCol] = hxNum(v.wgt); row[M.notes - minCol] = v.notes.trim();
+      if ('setType' in M) row[M.setType - minCol] = v.type || '';
       return { range: `${q(H.title)}!${colLetter(minCol)}${r.sheetRow}:${colLetter(maxCol)}${r.sheetRow}`, values: [row] };
     });
     if (data.length) await hxWriteMany(data);
@@ -205,7 +211,7 @@ async function hxSave({ deleteAll = false } = {}) {
         const p = plan.find(x => norm(x.day) === norm(s.day) && norm(x.exercise) === norm(a.exercise));
         const wgt = hxNum(a.wgt), cardio = isCardioCat(a.category);
         return { date: c.date, day: s.day, category: a.category, exercise: a.exercise, set: a.set, targetReps: p ? num(p.reps) : '',
-          actualReps: hxNum(a.reps), targetWgt: cardio ? '' : wgt, actualWgt: cardio ? '' : wgt, notes: a.notes.trim(), plan: s.plan };
+          actualReps: hxNum(a.reps), targetWgt: cardio ? '' : wgt, actualWgt: cardio ? '' : wgt, notes: a.notes.trim(), plan: s.plan, setType: cardio ? '' : a.type || '' };
       }));
     }
     if (del.size) await state.ds.deleteRows(state.sheet.id, H.sheetId, [...del]);

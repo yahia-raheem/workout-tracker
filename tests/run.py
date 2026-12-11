@@ -387,6 +387,52 @@ def past_workouts_edit_and_delete(E):
 HX_SHOWN = 15
 
 @test
+def set_types_tag_save_and_column(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        H = pg.evaluate("({ hr: state.model.history.headerRow, map: state.model.history.map })")
+        assert 'setType' not in H['map']
+        # something already sits in the first column after Plan Name → the header must skip it
+        plan_col = H['map']['plan']
+        pg.evaluate(f"__demoBook.tabs['Historical Data'][{H['hr'] + 3}][{plan_col + 1}] = 'dashboard helper'")
+        i = 1
+        pg.click(f'#card-{i} [data-act=note][data-j="0"]'); pg.click(f'#card-{i} [data-act=set-type][data-j="0"][data-t="warm-up"]')
+        assert pg.inner_text(f'#card-{i} [data-act=done][data-j="0"]') == 'W' and pg.inner_text(f'#card-{i} [data-act=done][data-j="1"]') == '1'
+        shot(pg, 'set_types_card')
+        for j, (r, w) in enumerate([('15', '10'), ('10', '20'), ('10', '20')]):
+            pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="{j}"]', r); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="{j}"]', w)
+        n0 = len(book(pg, 'Historical Data'))
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        h = book(pg, 'Historical Data'); col = plan_col + 2
+        assert h[H['hr']][col] == 'Set Type' and h[H['hr']][plan_col + 1] in ('', None), h[H['hr']]
+        assert h[H['hr'] + 3][plan_col + 1] == 'dashboard helper'
+        mine = h[n0:n0 + 3]; assert [r[col] for r in mine] == ['warm-up', '', ''], [r[col] for r in mine]
+        # next session: the first (untagged) set's Previous is last time's first working set, not the warm-up
+        pg.click('[data-act=close]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        p0 = pg.evaluate(f"prevOf(state.entries[{i}], 0)"); assert p0['reps'] == '10' and p0['wgt'] == '20', p0
+        # tag set 0 as warm-up again → its Previous is last time's warm-up
+        pg.click(f'#card-{i} [data-act=note][data-j="0"]'); pg.click(f'#card-{i} [data-act=set-type][data-j="0"][data-t="warm-up"]')
+        assert 'W 15 @ 10' in pg.inner_text(f'#card-{i}')
+        # hints and Insights leave the warm-up out
+        n_sets = pg.evaluate(f"(async () => {{ await loadInsightsData(); const ex = INS.data.exByKey.get(norm(state.entries[{i}].exercise)); return ex.last.sets; }})()")
+        assert n_sets == 2, n_sets
+
+@test
+def set_type_changed_in_past_workouts(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card')
+        open_menu_item(pg, 'hx-workouts'); pg.wait_for_selector('.hx-item')
+        k = pg.evaluate("HX.sessions.findIndex(s => s.rows.some(r => !isCardioCat(r.category)))")
+        while not pg.is_visible(f'[data-act=hx-open][data-k="{k}"]'): pg.click('[data-act=hx-more]')
+        pg.click(f'[data-act=hx-open][data-k="{k}"]'); pg.wait_for_selector('.hx-type')
+        r1 = pg.evaluate("HX.cur.s.rows.find(r => !isCardioCat(r.category)).sheetRow")
+        pg.select_option(f'select[data-hx=type][data-r="{r1}"]', 'drop')
+        assert pg.inner_text('[data-act=hx-save]') == 'Save 1 change'
+        pg.click('[data-act=hx-save]'); pg.wait_for_timeout(100); pg.wait_for_function("!HX.busy"); pg.wait_for_selector('.hx-type')
+        col = pg.evaluate("state.model.history.map.setType"); h = book(pg, 'Historical Data')
+        assert h[pg.evaluate('state.model.history.headerRow')][col] == 'Set Type' and h[r1 - 1][col] == 'drop', h[r1 - 1]
+
+@test
 def swap_exercise_for_one_session(E):
     with E.page('?demo') as pg:
         pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)

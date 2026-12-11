@@ -58,7 +58,9 @@ function buildInsights(histRows, bodyRows) {
   histRows.slice(H.headerRow + 1).forEach(r => {
     const name = String(r[M.exercise] ?? '').trim(); if (!name) return;
     const date = toDay(r[M.date]); if (!date) return;
-    sets.push({ date, key: dayKey(date), day: String(r[M.day] ?? '').trim(), cat: norm(r[M.category]) || 'other',
+    const type = 'setType' in M ? setTypeOf(r[M.setType]) : '';
+    if (type === 'warm-up') return;                     // warm-ups don't count anywhere in Insights or the hints
+    sets.push({ type, date, key: dayKey(date), day: String(r[M.day] ?? '').trim(), cat: norm(r[M.category]) || 'other',
       ex: norm(name), name, reps: toNum(r[M.actualReps]), w: toNum(r[M.actualWgt]), tr: toNum(r[M.targetReps]),
       plan: String(r[M.plan] ?? '').trim() });
   });
@@ -76,6 +78,7 @@ function buildInsights(histRows, bodyRows) {
   // Exercises with one entry per session date
   const exMap = new Map();
   for (const s of sets) {
+    if (s.type === 'drop') continue;                    // lighter on purpose: not a best set, not a reason to stall
     if (!exMap.has(s.ex)) exMap.set(s.ex, { ex: s.ex, name: s.name, cat: s.cat, byDate: new Map() });
     const e = exMap.get(s.ex); e.name = s.name; e.cat = s.cat;
     if (!e.byDate.has(s.key)) e.byDate.set(s.key, { date: s.date, sets: [] });

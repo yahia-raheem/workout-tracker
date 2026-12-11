@@ -85,6 +85,14 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 - **Saving offline**: if a save can't reach Google (no signal, or the connection drops mid-save), the workout is kept on the phone. *Previous*, the next day and the cardio meter count it straight away. A banner on the Log screen shows what's waiting; it's sent automatically when the phone is back online or when the app next opens, or with **Send now**. Before sending, the app checks the last rows of Historical Data, so a save that did get through on a weak signal isn't written twice. If the Google sign-in (about an hour) has run out by then, the banner says **Sign in to send**. Don't sign out or clear the browser's data while something is waiting.
 - **Opening offline**: every time the app reads the sheet it keeps a copy on the phone. If the app is opened with no signal (or Google can't be reached), it opens from that copy, marked *Offline*, without signing in. You can log and save (saves wait on the phone). Past workouts, body measurements, the Diet log and PT edits need a connection. Once online, tap **Sign in** on the banner to send what's waiting and refresh the sheet.
 
+## Set types
+
+The ✎ button on a set opens its **type** (Normal, Warm-up, Drop, Failure) and its note. A tagged set shows its letter on the set circle (W, D, F); working sets keep counting 1, 2, 3…. *Previous* compares like with like: a warm-up with last session's warm-up, the first working set with last session's first working set.
+
+- Warm-ups are left out of the hints, "New best" and Insights. Drop sets are left out of the best set, "Go heavier" and "Stalled". Failure sets count like normal sets.
+- The type is saved in a **Set Type** column of *Historical Data*; empty means a normal set, so older rows stay as they are. A sheet doesn't need the column until a set is tagged. When it's missing, the app adds the header itself, in the first column after the last header that's empty in every row (cells with formulas count as used), so no existing column moves and the sheet's own formulas and dashboards keep working.
+- Past workouts can change a saved set's type.
+
 ## Swapping an exercise
 
 When a machine is busy, **⇄ Swap** on a planned exercise's card replaces it for this session with another exercise from the library. The card keeps the plan's sets, target reps and rest, shows the new exercise's *Previous*, and says what it replaced (with **Undo**). It's saved under the new name, with "instead of …" in Notes so the PT can see it. PT targets for the original don't carry over. The plan doesn't change, and the next session starts from the plan again.

@@ -159,7 +159,8 @@ const DemoSource = (() => {
   const ids = { 'Plan': 1, 'Settings': 2, 'Historical Data': 3, 'Body Data': 4, 'Tracker': 0 };
   const tabOf = range => range.match(/^'((?:[^']|'')+)'!/)[1].replace(/''/g, "'");
   return {
-    async meta() { await sleep(250); return { title: book.title, sheets: Object.keys(book.tabs).map(t => ({ title: t, sheetId: ids[t], rowCount: Math.max(1000, book.tabs[t].length) })) }; },
+    async meta() { await sleep(250); return { title: book.title, sheets: Object.keys(book.tabs).map(t => ({ title: t, sheetId: ids[t], rowCount: Math.max(1000, book.tabs[t].length), columnCount: 26 })) }; },
+    async addColumns() { await sleep(100); },
     async batchGet(id, ranges) {
       await sleep(250);
       return ranges.map(r => { const t = book.tabs[tabOf(r)]; if (!t) throw Object.assign(new Error('Unable to parse range: ' + r), { status: 400 }); return t.map(row => row.map(c => String(c ?? ''))); });
