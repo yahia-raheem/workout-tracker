@@ -387,6 +387,35 @@ def past_workouts_edit_and_delete(E):
 HX_SHOWN = 15
 
 @test
+def swap_exercise_for_one_session(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        i = 1; orig = pg.evaluate(f"state.entries[{i}]"); nsets = len(orig['sets'])
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10')
+        pg.click(f'#card-{i} [data-act=swap]'); pg.wait_for_selector('#swEx')
+        assert 'will be cleared' in pg.inner_text('#modal')
+        cat = pg.evaluate("state.model.categories.find(c => state.model.library.filter(x => norm(x.category) === norm(c) && !state.entries.some(e => norm(e.exercise) === norm(x.exercise))).length)")
+        pg.select_option('#swCat', label=cat); new = pg.evaluate("$('#swEx').selectedOptions[0].textContent")
+        pg.click('[data-act=swap-ok]'); pg.wait_for_timeout(200); shot(pg, 'swapped_card')
+        e = pg.evaluate(f"state.entries[{i}]")
+        assert e['exercise'] == new and e['swappedFrom']['exercise'] == orig['exercise'] and len(e['sets']) == nsets and not any(s['reps'] for s in e['sets'])
+        assert f"Instead of {orig['exercise']}".lower() in pg.inner_text(f'#card-{i}').lower()
+        # the draft keeps the swap
+        pg.wait_for_timeout(400); assert pg.evaluate("store.get(draftKey(state.day)).entries[1].swappedFrom.exercise") == orig['exercise']
+        # undo, then swap again and save
+        pg.click(f'#card-{i} [data-act=unswap]'); assert pg.evaluate(f"state.entries[{i}].exercise") == orig['exercise']
+        pg.click(f'#card-{i} [data-act=swap]'); pg.select_option('#swCat', label=cat); pg.click('[data-act=swap-ok]'); pg.wait_for_timeout(200)
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '11'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
+        n0 = len(book(pg, 'Historical Data'))
+        pg.click('#saveBtn'); assert orig['exercise'] not in pg.inner_text('.miss') if pg.is_visible('.miss') else True
+        pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        r = book(pg, 'Historical Data')[n0]
+        assert r[4] == new and r[7] == 11 and f"instead of {orig['exercise']}" in r[10], r
+        # next session is back to the plan
+        pg.click('[data-act=close]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        assert pg.evaluate(f"state.entries[{i}].exercise") == orig['exercise'] and not pg.evaluate(f"state.entries[{i}].swappedFrom")
+
+@test
 def offline_save_queues_and_sends(E):
     with E.page('?demo') as pg:
         pg.wait_for_selector('.card'); d = pg.evaluate('state.day'); days = pg.evaluate('state.model.days')

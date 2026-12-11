@@ -387,6 +387,8 @@
   code { background: var(--card2); padding: 1px 6px; border-radius: 6px; font-size: 13px; }
   .banner.ob { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
   .chip.offline { color: var(--warn); }
+  .swapped { font-size: 14px; color: var(--muted); margin: 2px 0 4px; }
+  .swapped .text-btn { font-size: 14px; padding: 0; }
   .card-tools { display: flex; align-items: flex-start; gap: 8px; flex: none; }
   /* same height, corners and fill as the ▶ button beside it */
   .unit-seg { display: inline-flex; height: 40px; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 12px; background: var(--card2); }
@@ -1193,7 +1195,7 @@ function activeTargets(day = state.day, m = state.model) {
 }
 function targetFor(e, day = state.day) {
   const t = activeTargets(day);
-  if (!t || e.adhoc || isCardio(e)) return null;
+  if (!t || e.adhoc || e.swappedFrom || isCardio(e)) return null;     // a swapped exercise isn't what the PT set targets for
   const it = t.items.get(norm(e.exercise));
   return it && it.sets.some(tgtFilled) ? it : null;
 }
@@ -1332,6 +1334,32 @@ function startLogging(day) {
   applyTargetSets();
   renderLogger();
 }
+/* Swap: for this session only, a planned exercise is replaced by another from the library (a busy machine).
+   It keeps the plan's sets, reps and rest; it's saved under the new name with "instead of …" in Notes. */
+const blankSets = n => Array.from({ length: n }, () => ({ reps: '', wgt: '', note: '', showNote: false }));
+function showSwap(i) {
+  const e = state.entries[i], m = state.model; if (!e) return;
+  if (!m.library.length) return toast('The Settings library is empty.');
+  const n = e.sets.filter(isFilled).length, from = e.swappedFrom?.exercise || e.exercise;
+  openModal(`<h3>Swap ${esc(e.exercise)}</h3>
+    <p class="muted small" style="margin-top:-6px">For this session only. Your plan doesn't change.</p>
+    <div class="field"><label for="swCat">Category</label><select id="swCat">${m.categories.map(c => `<option ${norm(c) === norm(e.category) ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+    <div class="field"><label for="swEx">Exercise</label><select id="swEx"></select></div>
+    <p class="muted small">Sets and target reps stay (${e.sets.length} × ${esc(e.targetReps || '—')}). It's saved as the new exercise, with “instead of ${esc(from)}” in Notes.</p>
+    ${n ? `<p class="small" style="color:var(--warn)">Your ${n} logged set${n > 1 ? 's' : ''} of ${esc(e.exercise)} will be cleared.</p>` : ''}
+    <div class="row"><button class="btn" data-act="swap-ok" data-i="${i}">Swap</button><button class="btn ghost" data-act="close">Cancel</button></div>`);
+  const taken = new Set(state.entries.map(x => norm(x.exercise)));
+  const fill = () => { const c = norm($('#swCat').value); $('#swEx').innerHTML = m.library.map((it, k) => ({ it, k })).filter(x => norm(x.it.category) === c && !taken.has(norm(x.it.exercise))).sort((a, b) => a.it.exercise.localeCompare(b.it.exercise)).map(x => `<option value="${x.k}">${esc(x.it.exercise)}</option>`).join('') || '<option value="">No other exercises here</option>'; };
+  $('#swCat').addEventListener('change', fill); fill();
+}
+function doSwap(i) {
+  const e = state.entries[i], it = state.model.library[Number($('#swEx')?.value)];
+  if (!e || !it) return toast('Pick an exercise');
+  const orig = e.swappedFrom || { exercise: e.exercise, category: e.category, video: e.video, notes: e.notes };
+  Object.assign(e, { exercise: it.exercise, category: it.category, video: it.video || libVideo(it.exercise), notes: '', unit: undefined, swappedFrom: orig, sets: blankSets(e.sets.length) });
+  closeModal(); rerenderCard(i); saveDraft();
+  toast(`Swapped for ${it.exercise}`);
+}
 function entriesForDay(day) { return state.model.plan.filter(p => p.day === day).map(p => makeEntry(p, false)); }
 function makeEntry(p, adhoc) {
   const n = Math.max(1, Math.min(20, parseInt(p.sets) || 1));
@@ -1342,7 +1370,7 @@ let draftTimer;
 function saveDraft() {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => {
-    const any = state.entries.some(e => e.adhoc || e.sets.some(s => isFilled(s) || s.note));
+    const any = state.entries.some(e => e.adhoc || e.swappedFrom || e.sets.some(s => isFilled(s) || s.note));
     if (any) store.set(draftKey(state.day), { entries: state.entries, at: Date.now() }); else store.del(draftKey(state.day));
     document.querySelectorAll('.day').forEach(b => b.classList.toggle('draft', !!store.get(draftKey(b.dataset.day))));
   }, 300);
@@ -1358,7 +1386,7 @@ function collectRows(when) {
     rows.push({ date: when, day: state.day, category: e.category, exercise: e.exercise, set: j + 1,
       targetReps: pt && str(ts.reps) ? num(ts.reps) : num(e.targetReps), actualReps: num(s.reps),
       targetWgt: isCardio(e) ? '' : pt && str(ts.wgt) ? num(ts.wgt) : p && String(p.wgt).trim() !== '' ? num(p.wgt) : wgt,   // otherwise last session's weight for this set
-      actualWgt: wgt, notes: [(s.note || '').trim(), pt ? 'PT target' : ''].filter(Boolean).join(' · '), plan: state.model.planName });
+      actualWgt: wgt, notes: [(s.note || '').trim(), pt ? 'PT target' : '', e.swappedFrom ? `instead of ${e.swappedFrom.exercise}` : ''].filter(Boolean).join(' · '), plan: state.model.planName });
   });
   return rows;
 }
@@ -1560,6 +1588,7 @@ function cardHTML(e, i) {
       <div class="titles">
         <span class="chip">${esc(e.category || '—')}</span>${e.adhoc ? '<span class="chip adhoc">Added</span>' : ''}${tg ? '<span class="chip pt">PT targets</span>' : ''}
         <h3>${esc(e.exercise)}</h3>
+        ${e.swappedFrom ? `<div class="swapped"><span>⇄ Instead of ${esc(e.swappedFrom.exercise)}</span> · <button class="text-btn" data-act="unswap" data-i="${i}">Undo</button></div>` : ''}
         <div class="meta">${e.sets.length} set${e.sets.length > 1 ? 's' : ''} × ${esc(e.targetReps || '—')} reps${e.rest ? ` · Rest ${esc(fmtRest(e.rest))}` : ''}</div>
         ${tg ? '' : `<div class="hint-slot" data-ex="${esc(e.exercise)}">${typeof logHint === 'function' ? logHint(e.exercise) : ''}</div>`}
       </div>
@@ -1577,7 +1606,7 @@ function cardHTML(e, i) {
     <div class="card-foot">
       <button class="text-btn" data-act="addset" data-i="${i}">+ Set</button>
       ${e.sets.length > 1 ? `<button class="text-btn" data-act="rmset" data-i="${i}">− Set</button>` : ''}
-      ${e.adhoc ? `<span style="flex:1"></span><button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : ''}
+      ${e.adhoc ? `<span style="flex:1"></span><button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<span style="flex:1"></span><button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
     </div>
   </section>`;
 }
@@ -1589,6 +1618,7 @@ function cardioCardHTML(e, i) {
       <div class="titles">
         <span class="chip">${esc(e.category || '—')}</span>${e.adhoc && state.day !== OTHER ? '<span class="chip adhoc">Added</span>' : ''}
         <h3>${esc(e.exercise)}</h3>
+        ${e.swappedFrom ? `<div class="swapped"><span>⇄ Instead of ${esc(e.swappedFrom.exercise)}</span> · <button class="text-btn" data-act="unswap" data-i="${i}">Undo</button></div>` : ''}
         <div class="meta">${n > 1 ? `${n} rounds · ` : ''}${e.targetReps ? `${esc(e.targetReps)} min` : 'Minutes and details'}${e.rest ? ` · Rest ${esc(fmtRest(e.rest))}` : ''}</div>
       </div>
       ${e.video ? `<button class="icon-btn video" data-act="video" data-i="${i}" aria-label="Watch exercise video">▶</button>` : ''}
@@ -1611,7 +1641,7 @@ function cardioCardHTML(e, i) {
     <div class="card-foot">
       <button class="text-btn" data-act="addset" data-i="${i}">+ Round</button>
       ${n > 1 ? `<button class="text-btn" data-act="rmset" data-i="${i}">− Round</button>` : ''}
-      ${e.adhoc ? `<span style="flex:1"></span><button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : ''}
+      ${e.adhoc ? `<span style="flex:1"></span><button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<span style="flex:1"></span><button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
     </div>
   </section>`;
 }
@@ -1856,6 +1886,15 @@ document.addEventListener('click', async ev => {
     case 'addset': e.sets.push({ reps: '', wgt: '', note: '', showNote: false }); rerenderCard(i); saveDraft(); break;
     case 'rmset': if (e.sets.length > 1) { if (typeof restBelongsTo === 'function' && restBelongsTo(i, e.sets.length - 1)) stopRest(); e.sets.pop(); rerenderCard(i); saveDraft(); } break;
     case 'rmex': state.entries.splice(i, 1); renderLogger(); saveDraft(); break;
+    case 'swap': showSwap(i); break;
+    case 'swap-ok': doSwap(i); break;
+    case 'unswap': {
+      const n = e.sets.filter(isFilled).length;
+      if (n && !t.dataset.sure) { openModal(`<h3>Back to ${esc(e.swappedFrom.exercise)}?</h3><p>Your ${n} logged set${n > 1 ? 's' : ''} of ${esc(e.exercise)} will be cleared.</p>
+        <div class="row"><button class="btn" data-act="unswap" data-i="${i}" data-sure="1">Undo swap</button><button class="btn ghost" data-act="close">Keep</button></div>`); break; }
+      closeModal(); Object.assign(e, e.swappedFrom, { swappedFrom: null, unit: undefined, sets: blankSets(e.sets.length) });
+      rerenderCard(i); saveDraft(); break;
+    }
     case 'adhoc': showAdhoc(); break;
     case 'adhoc-add': addAdhoc(); break;
     case 'goto-card': {           // from the save screen: back to an exercise that isn't logged

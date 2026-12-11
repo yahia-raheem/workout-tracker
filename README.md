@@ -85,6 +85,10 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 - **Saving offline**: if a save can't reach Google (no signal, or the connection drops mid-save), the workout is kept on the phone. *Previous*, the next day and the cardio meter count it straight away. A banner on the Log screen shows what's waiting; it's sent automatically when the phone is back online or when the app next opens, or with **Send now**. Before sending, the app checks the last rows of Historical Data, so a save that did get through on a weak signal isn't written twice. If the Google sign-in (about an hour) has run out by then, the banner says **Sign in to send**. Don't sign out or clear the browser's data while something is waiting.
 - **Opening offline**: every time the app reads the sheet it keeps a copy on the phone. If the app is opened with no signal (or Google can't be reached), it opens from that copy, marked *Offline*, without signing in. You can log and save (saves wait on the phone). Past workouts, body measurements, the Diet log and PT edits need a connection. Once online, tap **Sign in** on the banner to send what's waiting and refresh the sheet.
 
+## Swapping an exercise
+
+When a machine is busy, **⇄ Swap** on a planned exercise's card replaces it for this session with another exercise from the library. The card keeps the plan's sets, target reps and rest, shows the new exercise's *Previous*, and says what it replaced (with **Undo**). It's saved under the new name, with "instead of …" in Notes so the PT can see it. PT targets for the original don't carry over. The plan doesn't change, and the next session starts from the plan again.
+
 ## Weights in kg or lb
 
 Each exercise card has a **kg | lb** switch, remembered per exercise on that phone. In lb, everything on the card is shown in lb (Previous, the grey hints, PT targets, what you type); switching converts what's already typed. The sheet always gets kg, rounded to 2 decimals (100 lb → 45.36 kg, shown again as 100 lb next time). Past workouts, Insights and PT targets stay in kg.
