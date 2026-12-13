@@ -91,6 +91,7 @@ function renderTargetsEditor() {
       <div class="tg-actions">
         ${used ? `<button class="btn ghost" data-act="tg-reuse">↺ Reuse last targets</button>` : ''}
         <button class="btn ghost" data-act="tg-plus" id="tgPlus" ${anyWeight() ? '' : 'disabled'}>+2.5 kg on all</button>
+        ${TG.ex.length ? `<button class="btn ghost" data-act="ask-tg">✦ Ask AI</button>` : ''}
       </div>
     </section>
     ${TG.resumed ? `<div class="banner"><span>Your unsaved targets for ${esc(TG.day)} were kept on this device.</span><button class="text-btn" data-act="tg-discard">Discard</button></div>` : ''}

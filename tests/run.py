@@ -386,6 +386,47 @@ def past_workouts_edit_and_delete(E):
 
 HX_SHOWN = 15
 
+CAPTURE_COPY = "window.__copied = null; navigator.clipboard.writeText = async t => { window.__copied = t; };"
+
+@test
+def ask_ai_trainee_off_by_default_then_copies_context(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        assert pg.evaluate("state.model.askAi") is None and pg.locator('[data-act=ask-ex]').count() == 0 and pg.locator('[data-act=ask-day]').count() == 0
+        pg.evaluate("state.model.askAi = true; renderLogger()")                              # as if the PT turned it on
+        assert pg.locator('[data-act=ask-ex]').count() == pg.evaluate("state.entries.length") and pg.is_visible('[data-act=ask-day]')
+        i = 1; ex = pg.evaluate(f"state.entries[{i}].exercise")
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
+        pg.click(f'#card-{i} [data-act=ask-ex]'); pg.wait_for_selector('#askQ')
+        pg.click('.ask-chips button >> nth=0'); pg.click('.ask-share summary'); shot(pg, 'ask_ai_exercise')
+        pg.evaluate(CAPTURE_COPY); pg.click('[data-act=ask-copy]'); pg.wait_for_function("window.__copied")
+        t = pg.evaluate("window.__copied")
+        assert t.startswith("I'm training with a plan from my personal trainer") and 'My question: Should I go heavier?' in t
+        assert 'Ground rules:' in t and f'Exercise: {ex}' in t and 'Logged so far today: 10×20' in t and 'Previous sessions (newest first' in t, t
+        assert t.count('\n- 20') <= 8 and pg.evaluate("state.sheet.name") not in t
+        assert t == pg.inner_text('#askPre')
+        # today's workout
+        pg.click('[data-act=close]') if pg.is_visible('[data-act=close]') else pg.evaluate('closeModal()')
+        pg.click('[data-act=ask-day]'); pg.wait_for_selector('#askQ'); pg.fill('#askQ', 'How long will this take?')
+        t = pg.evaluate("askText()")
+        assert "Today's workout: upper A" in t and 'My question: How long will this take?' in t and 'This week (Sat–Fri):' in t and 'cardio' in t, t
+
+@test
+def ask_ai_pt_switch_and_targets(E):
+    with E.page('?demo&pt') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=tab][data-tab=plan]'); pg.wait_for_selector('[data-act=pl-askai]')
+        assert pg.inner_text('[data-act=pl-askai]') == 'Off'
+        pg.click('[data-act=pl-askai]'); pg.wait_for_function("state.model.askAi === true")
+        top = book(pg, 'Plan')[2]
+        assert 'Ask AI (trainee):' in top and top[top.index('Ask AI (trainee):') + 1] == 'On' and 'Weekly Cardio (min):' in top, top
+        pg.click('[data-act=pl-askai]'); pg.wait_for_function("state.model.askAi === false")
+        top = book(pg, 'Plan')[2]; assert top[top.index('Ask AI (trainee):') + 1] == 'Off' and top.count('Ask AI (trainee):') == 1
+        # the PT's Targets screen
+        pg.click('[data-act=tab][data-tab=targets]'); pg.wait_for_selector('[data-act=ask-tg]')
+        pg.click('[data-act=ask-tg]'); pg.wait_for_selector('#askQ')
+        t = pg.evaluate("askText()")
+        assert t.startswith("I'm a personal trainer") and 'Ground rules' not in t and 'Day: ' in t and '(plan ' in t, t
+
 @test
 def set_types_tag_save_and_column(E):
     with E.page('?demo') as pg:

@@ -152,6 +152,12 @@ function renderPlanHome() {
         <button class="text-btn" data-act="pl-export" style="justify-self:center">⤓ Export this plan as a file</button>
       </div>
     </section>
+    <section class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+        <div><b>Ask AI for the trainee</b><p class="small muted" style="margin:4px 0 0;line-height:1.45">Shows “Ask AI” on the trainee's exercise cards and today's workout. It copies their question with their history, to paste into any AI app. Saved in this sheet only.</p></div>
+        <button class="tgl ${m.askAi ? 'on' : ''}" data-act="pl-askai" role="switch" aria-checked="${!!m.askAi}" aria-label="Ask AI for the trainee">${m.askAi ? 'On' : 'Off'}</button>
+      </div>
+    </section>
     <p class="small muted" style="line-height:1.5"><b style="color:var(--text)">Edit</b> keeps the plan name, so its history stays together.<br>
     <b style="color:var(--text)">Create</b> starts a new plan name; past workouts stay under the old one.</p>`;
 }
@@ -450,6 +456,24 @@ async function writeCardioTarget(id, title, fresh) {
   while (!(empty(col) && empty(col + 1))) col++;
   await state.ds.update(id, `${q(title)}!${colLetter(col)}${row + 1}:${colLetter(col + 1)}${row + 1}`, [['Weekly Cardio (min):', v]], 'RAW');
 }
+// "Ask AI (trainee):" On/Off, found by its label. The first time, it goes in the first two empty cells
+// on the plan-name row after the plan name (next to the weekly cardio target), never over anything.
+async function writeAskAi(on) {
+  const m = state.model, PM = m.planMeta, id = state.sheet.id, title = PM.title, v = on ? 'On' : 'Off';
+  const [fresh] = await state.ds.batchGet(id, [`${q(title)}!A1:Z${PM.headerRow + 1}`]);
+  let cell = null;
+  for (const [ri, r] of fresh.slice(0, PM.headerRow).entries()) { const i = (r || []).findIndex(c => /^ask\s*ai/i.test(String(c ?? '').trim())); if (i >= 0) { cell = { row: ri, col: i }; break; } }
+  if (cell) await state.ds.update(id, `${q(title)}!${colLetter(cell.col + 1)}${cell.row + 1}`, [[v]], 'RAW');
+  else {
+    const row = PM.nameCell ? PM.nameCell.row : Math.max(0, PM.headerRow - 1);
+    const cells = fresh[row] || [], empty = c => String(cells[c] ?? '').trim() === '';
+    let col = Math.max(4, (PM.nameCell ? PM.nameCell.col : 1) + 2);
+    while (!(empty(col) && empty(col + 1))) col++;
+    await state.ds.update(id, `${q(title)}!${colLetter(col)}${row + 1}:${colLetter(col + 1)}${row + 1}`, [['Ask AI (trainee):', v]], 'RAW');
+    cell = { row, col };
+  }
+  PM.askAiCell = cell; m.askAi = on;
+}
 async function archiveCurrentPlan(meta) {
   const id = state.sheet.id, m = state.model, TITLE = 'Plan Archive';
   const head = ['Archived on', 'Plan Name', 'Day', 'Category', 'Exercise', '# Sets', 'Target Reps', 'Rest', 'Notes', 'Exercise Video link', 'Weekly Cardio (min)'];
@@ -506,6 +530,12 @@ document.addEventListener('click', async ev => {
   switch (t.dataset.act) {
     case 'pl-home': renderPlanHome(); break;
     case 'pl-export': exportPlan(); break;
+    case 'pl-askai': {
+      const on = !state.model.askAi; t.disabled = true;
+      try { await writeAskAi(on); toast(on ? 'Ask AI is on for this trainee' : 'Ask AI is off for this trainee'); }
+      catch (e) { toast(e instanceof AuthError ? 'Your Google sign-in expired. Sign in again and retry.' : `Couldn't save: ${e.message}`, 4000); }
+      renderPlanHome(); break;
+    }
     case 'pl-edit': startEditing('edit'); break;
     case 'pl-new': renderPlanCreate(); break;
     case 'pl-create-go': {

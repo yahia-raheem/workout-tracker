@@ -393,6 +393,15 @@
   .set-done.t-w:not(.on) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
   .set-done.t-d:not(.on) { color: #6aa8ff; border-color: color-mix(in srgb, #6aa8ff 55%, transparent); }
   .set-done.t-xf:not(.on) { color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
+  .ask-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .ask-chips button { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 11px; color: var(--muted); font-size: 13px; text-align: left; }
+  #askQ { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px; color: var(--text); font: inherit; resize: vertical; }
+  .ask-share summary { color: var(--muted); font-size: 14px; cursor: pointer; margin: 4px 0 6px; }
+  .ask-share pre { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 38vh; overflow: auto; color: var(--muted); margin: 0; }
+  .ask-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .ask-btns.one { grid-template-columns: 1fr; }
+  .tgl { flex: none; min-width: 64px; height: 36px; border-radius: 999px; border: 1px solid var(--line); background: var(--card2); color: var(--muted); font-weight: 700; font-size: 14px; }
+  .tgl.on { background: var(--accent); border-color: transparent; color: #111; }
   .swapped { font-size: 14px; color: var(--muted); margin: 2px 0 4px; }
   .swapped .text-btn { font-size: 14px; padding: 0; }
   .card-tools { display: flex; align-items: flex-start; gap: 8px; flex: none; }
@@ -627,7 +636,7 @@ const fileSlug = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-
 async function ensureToken() { if (!DEMO && !tokenValid()) await requestToken(); }
 
 // The app's own scripts are versioned (tools/stamp.py) so the service worker can keep them safely.
-const APP_VERSION = '07e3a6bba7';
+const APP_VERSION = '8b6f5ac488';
 // Lazy scripts depend on progress.js / rest.js, which load at the end of the page: when they come
 // from the cache they can arrive first, so they wait until the page has finished loading.
 const pageReady = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r, { once: true }) : r());
@@ -923,6 +932,14 @@ function parseWorkbook(meta, raw, tabs) {
         m.cardioTarget = v > 0 ? v : null;
         break;
       }
+      // Ask AI for the trainee: an "Ask AI (trainee):" label above the table, On/Off to its right (missing = Off)
+      for (const [ri, r] of raw.plan.slice(0, h.row).entries()) {
+        const i = (r || []).findIndex(c => /^ask\s*ai/i.test(String(c ?? '').trim()));
+        if (i < 0) continue;
+        m.planMeta.askAiCell = { row: ri, col: i };
+        m.askAi = /^(on|yes|true|1)$/i.test(String(r[i + 1] ?? '').trim());
+        break;
+      }
       for (const [ri, r] of raw.plan.slice(0, h.row).entries()) {
         const i = (r || []).findIndex(c => norm(c).startsWith('plan name'));
         if (i >= 0) {
@@ -1072,6 +1089,12 @@ async function ptHash(password, cfg) {
   return bytesToB64(new Uint8Array(bits));
 }
 const ptActive = () => state.pt === true;
+// Ask AI shows for the trainee only once the PT has turned it on for this sheet (Plan tab); always in PT mode.
+const askAiOn = () => ptActive() || state.model?.askAi === true;
+async function askAI(kind, i) {
+  try { if (typeof openAsk !== 'function') await loadScript('askai.js'); openAsk(kind, i); }
+  catch (err) { toast(err.message, 4000); }
+}
 async function loadPtModule() {
   if (typeof renderInsights !== 'function') await loadScript('insights.js');
   if (typeof renderPlan !== 'function') await loadScript('planner.js');
@@ -1629,6 +1652,7 @@ function renderLogger() {
       ${dayNoteHTML()}
       ${state.day === OTHER ? `<button class="text-btn other-link" data-act="day" data-day="${esc(nextPlanDay().day)}">← Back to the plan</button>`
         : `<button class="text-btn other-link" data-act="other">🏃 Doing something else today? Log an <u>Other</u> session</button>`}
+      ${askAiOn() && state.day !== OTHER && state.entries.length ? `<button class="text-btn other-link" data-act="ask-day">✦ Ask AI about today's workout</button>` : ''}
       <div id="ptSync">${ptSyncHTML()}</div>
       <div id="cardioMeter">${cardioMeterHTML(cardioWeek(), unsavedCardio())}</div>
     </div>
@@ -1671,7 +1695,7 @@ function cardHTML(e, i) {
     <div class="card-foot">
       <button class="text-btn" data-act="addset" data-i="${i}">+ Set</button>
       ${e.sets.length > 1 ? `<button class="text-btn" data-act="rmset" data-i="${i}">− Set</button>` : ''}
-      ${e.adhoc ? `<span style="flex:1"></span><button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<span style="flex:1"></span><button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
+      <span style="flex:1"></span>${askAiOn() ? `<button class="text-btn" data-act="ask-ex" data-i="${i}">✦ Ask AI</button>` : ''}${e.adhoc ? `<button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
     </div>
   </section>`;
 }
@@ -1706,7 +1730,7 @@ function cardioCardHTML(e, i) {
     <div class="card-foot">
       <button class="text-btn" data-act="addset" data-i="${i}">+ Round</button>
       ${n > 1 ? `<button class="text-btn" data-act="rmset" data-i="${i}">− Round</button>` : ''}
-      ${e.adhoc ? `<span style="flex:1"></span><button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<span style="flex:1"></span><button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
+      <span style="flex:1"></span>${askAiOn() ? `<button class="text-btn" data-act="ask-ex" data-i="${i}">✦ Ask AI</button>` : ''}${e.adhoc ? `<button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
     </div>
   </section>`;
 }
@@ -1893,6 +1917,8 @@ document.addEventListener('click', async ev => {
       renderSignin(); break;
     case 'show-checks': closeModal(); renderValidation(); break;
     case 'ob-send': flushOutbox({ interactive: true }); break;
+    case 'ask-day': askAI('day'); break;
+    case 'ask-tg': askAI('tg'); break;
     case 'hx-workouts': case 'hx-body':
       closeModal();
       if (state.offline) { toast('This needs a connection. Sign in from the banner once you\'re online.', 3500); break; }
@@ -1970,6 +1996,7 @@ document.addEventListener('click', async ev => {
     case 'rmset': if (e.sets.length > 1) { if (typeof restBelongsTo === 'function' && restBelongsTo(i, e.sets.length - 1)) stopRest(); e.sets.pop(); rerenderCard(i); saveDraft(); } break;
     case 'rmex': state.entries.splice(i, 1); renderLogger(); saveDraft(); break;
     case 'swap': showSwap(i); break;
+    case 'ask-ex': askAI('ex', i); break;
     case 'swap-ok': doSwap(i); break;
     case 'unswap': {
       const n = e.sets.filter(isFilled).length;
@@ -2042,8 +2069,8 @@ $('#menuBtn').addEventListener('click', showMenu);
   catch (e) { canOffline ? openOffline(last, cache) : renderSignin(e.message); }
 })();
 </script>
-<script src="progress.js?v=07e3a6bba7"></script>
-<script src="rest.js?v=07e3a6bba7"></script>
-<script src="install.js?v=07e3a6bba7"></script>
+<script src="progress.js?v=8b6f5ac488"></script>
+<script src="rest.js?v=8b6f5ac488"></script>
+<script src="install.js?v=8b6f5ac488"></script>
 </body>
 </html>

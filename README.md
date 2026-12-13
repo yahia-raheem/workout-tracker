@@ -85,6 +85,16 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 - **Saving offline**: if a save can't reach Google (no signal, or the connection drops mid-save), the workout is kept on the phone. *Previous*, the next day and the cardio meter count it straight away. A banner on the Log screen shows what's waiting; it's sent automatically when the phone is back online or when the app next opens, or with **Send now**. Before sending, the app checks the last rows of Historical Data, so a save that did get through on a weak signal isn't written twice. If the Google sign-in (about an hour) has run out by then, the banner says **Sign in to send**. Don't sign out or clear the browser's data while something is waiting.
 - **Opening offline**: every time the app reads the sheet it keeps a copy on the phone. If the app is opened with no signal (or Google can't be reached), it opens from that copy, marked *Offline*, without signing in. You can log and save (saves wait on the phone). Past workouts, body measurements, the Diet log and PT edits need a connection. Once online, tap **Sign in** on the banner to send what's waiting and refresh the sheet.
 
+## Ask AI
+
+The app doesn't call any AI itself. **✦ Ask AI** opens a small window: you type a question (or tap an example), and **Copy** / **Share** puts it into text together with the history that matters, to paste or share into any AI app (ChatGPT, Claude, Gemini…). *What will be shared* shows that text in full. No name, email or sheet name is included.
+
+- **Exercise card**: the exercise, today's plan and PT targets, what's logged so far, and the last 8 sessions of that exercise.
+- **Today's workout** (top of Log): the day's exercises with last time's sets, when the day was last done, and this week's workouts and cardio.
+- **Targets screen** (PT): each exercise's plan and last 4 sessions, written for a trainer.
+
+The trainee's text starts with ground rules for the AI: the trainer's plan comes first, suggest rather than replace, check with the trainer before changing anything, and stop and see a professional for pain or injury. For trainees, Ask AI is **off until the PT turns it on**: Plan tab → *Ask AI for the trainee*, saved in that sheet as an "Ask AI (trainee):" On/Off cell next to the weekly cardio target (added in the first two empty cells on the plan-name row, never over anything). In PT mode it's always available.
+
 ## Set types
 
 The ✎ button on a set opens its **type** (Normal, Warm-up, Drop, Failure) and its note. A tagged set shows its letter on the set circle (W, D, F); working sets keep counting 1, 2, 3…. Tagging a set as a warm-up adds a set at the end when needed, so the card still has as many working sets as the plan asks for (untagging takes that set away again if it's still empty). *Previous* compares like with like: a warm-up with last session's warm-up, the first working set with last session's first working set.
