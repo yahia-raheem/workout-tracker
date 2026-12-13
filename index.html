@@ -365,6 +365,11 @@
     border-radius: 18px 18px 0 0; padding: 18px; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
   @media (min-width: 640px) { .modal { align-items: center; } .sheet { border-radius: 18px; } }
   .sheet h3 { margin: 0 0 12px; text-transform: capitalize; }
+  .sheet { position: relative; }
+  .sheet:has(.modal-x) > h3:first-of-type { padding-right: 40px; }
+  .modal-x { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--card2); color: var(--muted); font-size: 15px; line-height: 1; }
+  body.modal-open { overflow: hidden; }
+  .modal { overscroll-behavior: contain; }
   .field { margin: 12px 0; }
   .field label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin-bottom: 6px; }
   .field input, .field select { text-align: start; }
@@ -605,9 +610,20 @@ function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
 }
-function openModal(html, { locked = false } = {}) { $('#modalBody').innerHTML = html; $('#modal').classList.add('open'); $('#modal').dataset.locked = locked ? '1' : ''; }
-function closeModal() { $('#modal').classList.remove('open'); $('#modalBody').innerHTML = ''; }
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modal').dataset.locked) closeModal(); });
+// Every popup that can be dismissed gets a ✕. While one is open the page behind doesn't scroll, and for a
+// moment after a tap on the background closes it, further taps are ignored, so a tap meant for the dark background (which on
+// iPhone can land elsewhere while the keyboard is open) never presses a button underneath.
+let modalClosedAt = 0;
+function openModal(html, { locked = false } = {}) {
+  $('#modalBody').innerHTML = (locked ? '' : '<button class="modal-x" data-act="close" aria-label="Close">✕</button>') + html;
+  $('#modal').classList.add('open'); $('#modal').dataset.locked = locked ? '1' : '';
+  document.body.classList.add('modal-open');
+}
+function closeModal() { $('#modal').classList.remove('open'); $('#modalBody').innerHTML = ''; document.body.classList.remove('modal-open'); }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modal').dataset.locked) { closeModal(); modalClosedAt = Date.now(); } });
+['click', 'pointerup'].forEach(type => document.addEventListener(type, e => {
+  if (Date.now() - modalClosedAt < 450 && !e.target.closest?.('#modal')) { e.stopPropagation(); e.preventDefault(); }
+}, true));
 
 class AuthError extends Error {}
 class OfflineError extends Error {}

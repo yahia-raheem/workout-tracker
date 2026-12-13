@@ -410,6 +410,14 @@ def ask_ai_trainee_off_by_default_then_copies_context(E):
         pg.click('[data-act=ask-day]'); pg.wait_for_selector('#askQ'); pg.fill('#askQ', 'How long will this take?')
         t = pg.evaluate("askText()")
         assert "Today's workout: upper A" in t and 'My question: How long will this take?' in t and 'This week (Sat–Fri):' in t and 'cardio' in t, t
+        # the ✕ closes it
+        pg.click('.modal-x'); assert not pg.is_visible('#modal')
+        # a tap on the dark background closes it, and a tap straight after doesn't press what's underneath
+        pg.click(f'#card-{i} [data-act=ask-ex]'); pg.wait_for_selector('#askQ')
+        pg.mouse.click(20, 20); assert not pg.is_visible('#modal')
+        pg.evaluate("document.querySelector('[data-act=day][data-day=\"lower A\"]').click()")
+        assert pg.evaluate("state.day") == 'upper A', 'a tap right after closing must not change the day'
+        pg.wait_for_timeout(500); pg.click('[data-act=day][data-day="lower A"]'); assert pg.evaluate("state.day") == 'lower A'
 
 @test
 def ask_ai_pt_switch_and_targets(E):
