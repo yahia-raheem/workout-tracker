@@ -398,7 +398,14 @@ def set_types_tag_save_and_column(E):
         i = 1
         pg.click(f'#card-{i} [data-act=note][data-j="0"]'); pg.click(f'#card-{i} [data-act=set-type][data-j="0"][data-t="warm-up"]')
         assert pg.inner_text(f'#card-{i} [data-act=done][data-j="0"]') == 'W' and pg.inner_text(f'#card-{i} [data-act=done][data-j="1"]') == '1'
+        planned = pg.evaluate(f"state.entries[{i}].planSets")
+        assert pg.evaluate(f"state.entries[{i}].sets.length") == planned + 1, 'a working set is added back'
+        # untagging takes the added (empty) set away again; tagging again adds it back
+        pg.click(f'#card-{i} [data-act=set-type][data-j="0"][data-t=""]'); assert pg.evaluate(f"state.entries[{i}].sets.length") == planned
+        pg.click(f'#card-{i} [data-act=set-type][data-j="0"][data-t="warm-up"]'); assert pg.evaluate(f"state.entries[{i}].sets.length") == planned + 1
         shot(pg, 'set_types_card')
+        pg.click(f'#card-{i} [data-act=rmset]') if pg.is_visible(f'#card-{i} [data-act=rmset]') else None   # back to 1 warm-up + 2 working
+        assert pg.evaluate(f"state.entries[{i}].sets.length") == planned
         for j, (r, w) in enumerate([('15', '10'), ('10', '20'), ('10', '20')]):
             pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="{j}"]', r); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="{j}"]', w)
         n0 = len(book(pg, 'Historical Data'))

@@ -87,7 +87,7 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 
 ## Set types
 
-The ✎ button on a set opens its **type** (Normal, Warm-up, Drop, Failure) and its note. A tagged set shows its letter on the set circle (W, D, F); working sets keep counting 1, 2, 3…. *Previous* compares like with like: a warm-up with last session's warm-up, the first working set with last session's first working set.
+The ✎ button on a set opens its **type** (Normal, Warm-up, Drop, Failure) and its note. A tagged set shows its letter on the set circle (W, D, F); working sets keep counting 1, 2, 3…. Tagging a set as a warm-up adds a set at the end when needed, so the card still has as many working sets as the plan asks for (untagging takes that set away again if it's still empty). *Previous* compares like with like: a warm-up with last session's warm-up, the first working set with last session's first working set.
 
 - Warm-ups are left out of the hints, "New best" and Insights. Drop sets are left out of the best set, "Go heavier" and "Stalled". Failure sets count like normal sets.
 - The type is saved in a **Set Type** column of *Historical Data*; empty means a normal set, so older rows stay as they are. A sheet doesn't need the column until a set is tagged. When it's missing, the app adds the header itself, in the first column after the last header that's empty in every row (cells with formulas count as used), so no existing column moves and the sheet's own formulas and dashboards keep working.

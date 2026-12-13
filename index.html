@@ -1410,7 +1410,7 @@ function doSwap(i) {
 function entriesForDay(day) { return state.model.plan.filter(p => p.day === day).map(p => makeEntry(p, false)); }
 function makeEntry(p, adhoc) {
   const n = Math.max(1, Math.min(20, parseInt(p.sets) || 1));
-  return { uid: uid(), exercise: p.exercise, category: p.category, targetReps: p.reps, rest: p.rest || '', notes: p.notes || '',
+  return { uid: uid(), exercise: p.exercise, category: p.category, targetReps: p.reps, rest: p.rest || '', notes: p.notes || '', planSets: n,
            video: p.video || libVideo(p.exercise), adhoc, sets: Array.from({ length: n }, () => ({ reps: '', wgt: '', note: '', showNote: false })) };
 }
 let draftTimer;
@@ -1924,7 +1924,22 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'pt-refresh': refreshTargets(true); break;
-    case 'set-type': e.sets[j].type = t.dataset.t; e.sets[j].showNote = true; rerenderCard(i); saveDraft(); break;
+    case 'set-type': {
+      // A warm-up shouldn't cost a working set: keep as many working sets as the plan asks for.
+      const st = e.sets[j], was = st.type || '', to = t.dataset.t;
+      st.type = to; st.showNote = true;
+      const planned = e.planSets ?? (parseInt(state.model.plan.find(p => p.day === state.day && norm(p.exercise) === norm(e.swappedFrom?.exercise || e.exercise))?.sets) || 0);
+      const working = e.sets.filter(x => x.type !== 'warm-up').length;
+      let msg = '';
+      if (to === 'warm-up' && was !== 'warm-up' && working < planned) {
+        e.sets.push({ reps: '', wgt: '', note: '', showNote: false }); e.autoSets = (e.autoSets || 0) + 1;
+        msg = `Added a set: you still have ${planned} working set${planned === 1 ? '' : 's'}`;
+      } else if (was === 'warm-up' && to !== 'warm-up' && e.autoSets && working > planned) {
+        const last = e.sets[e.sets.length - 1];                    // take back the set it added, if it's still empty
+        if (!isFilled(last) && !last.note && !last.type && !last.done) { e.sets.pop(); e.autoSets--; }
+      }
+      rerenderCard(i); saveDraft(); if (msg) toast(msg); break;
+    }
     case 'note': e.sets[j].showNote = !e.sets[j].showNote || !!e.sets[j].note || !!e.sets[j].type; rerenderCard(i);
       document.querySelector(`.set-note input[data-i="${i}"][data-j="${j}"]`)?.focus(); break;
     case 'done': {
