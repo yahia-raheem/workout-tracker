@@ -33,7 +33,7 @@ async function hxLoad() {
     const key = `${date}|${norm(day)}|${norm(plan)}`;
     if (!by.has(key)) by.set(key, { key, date, day, plan, rows: [] });
     by.get(key).rows.push({ sheetRow: i + 1, category: String(r[M.category] ?? '').trim(), exercise: ex, set: String(r[M.set] ?? '').trim(),
-      reps: hxClean(r[M.actualReps]), wgt: hxClean(r[M.actualWgt]), notes: String(r[M.notes] ?? '').trim(), type: 'setType' in M ? setTypeOf(r[M.setType]) : '', print: hxPrint(r, M) });
+      reps: hxClean(r[M.actualReps]), wgt: hxClean(r[M.actualWgt]), notes: String(r[M.notes] ?? '').trim(), type: 'setType' in M ? setTypeOf(r[M.setType]) : '', video: 'video' in M ? String(r[M.video] ?? '').trim() : '', ptComment: 'ptComment' in M ? String(r[M.ptComment] ?? '').trim() : '', print: hxPrint(r, M) });
   });
   HX.sessions = [...by.values()].sort((a, b) => ((hxDate(b.date) || 0) - (hxDate(a.date) || 0)) || (b.rows[0].sheetRow - a.rows[0].sheetRow));
 }
@@ -116,7 +116,9 @@ function renderWorkout() {
         <small class="hx-was">New</small>
       </div>`;
     }).join('');
-    return `<div class="hx-ex"><div class="hx-ex-name">${esc(cap(g.ex))} <span class="muted small">${esc(g.cat)}</span></div>
+    const vr = g.rows.find(r => r.video);
+    const vid = vr ? `<div class="hx-vid"><a class="text-btn" href="${esc(vr.video)}" target="_blank" rel="noopener">▶ Watch video</a>${vr.ptComment ? `<p class="small" dir="auto">💬 PT: ${esc(vr.ptComment)}</p>` : ''}</div>` : '';
+    return `<div class="hx-ex"><div class="hx-ex-name">${esc(cap(g.ex))} <span class="muted small">${esc(g.cat)}</span></div>${vid}
       <div class="hx-set head"><span>${cardio ? 'Rnd' : 'Set'}</span><span>${cardio ? 'Min' : 'Reps'}</span><span>${cardio ? '' : 'Kg'}</span><span></span></div>
       ${saved}${added}
       <button class="text-btn hx-add" data-act="hx-add-set" data-ex="${esc(g.ex)}" data-cat="${esc(g.cat)}">+ Add ${unit}</button></div>`;

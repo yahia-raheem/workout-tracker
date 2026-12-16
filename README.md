@@ -85,6 +85,16 @@ The app can be installed with its own icon. It then opens full screen, and on iP
 - **Saving offline**: if a save can't reach Google (no signal, or the connection drops mid-save), the workout is kept on the phone. *Previous*, the next day and the cardio meter count it straight away. A banner on the Log screen shows what's waiting; it's sent automatically when the phone is back online or when the app next opens, or with **Send now**. Before sending, the app checks the last rows of Historical Data, so a save that did get through on a weak signal isn't written twice. If the Google sign-in (about an hour) has run out by then, the banner says **Sign in to send**. Don't sign out or clear the browser's data while something is waiting.
 - **Opening offline**: every time the app reads the sheet it keeps a copy on the phone. If the app is opened with no signal (or Google can't be reached), it opens from that copy, marked *Offline*, without signing in. You can log and save (saves wait on the phone). Past workouts, body measurements, the Diet log and PT edits need a connection. Once online, tap **Sign in** on the banner to send what's waiting and refresh the sheet.
 
+## Exercise videos
+
+So the PT can check form. Off until the PT turns it on per trainee: Plan tab → *Exercise videos for the trainee* (saved as "Exercise videos (trainee):" On/Off next to the weekly cardio target).
+
+- **Trainee**: **🎥 Video** on an exercise card opens the iPhone menu (take a video or pick one from Photos). It uploads straight away, with progress on the card, to a *Workout Log videos* folder in the trainee's own Google Drive, shared as **anyone with the link can view**. The upload resumes after a dropped signal; it needs a connection (videos aren't kept for later like offline saves). Clips over 300 MB get a warning first. Saving waits until the upload has finished. One video per exercise per workout; its link goes in a **Video** column of *Historical Data*, on that exercise's first row.
+- **Drive full**: the app checks free space first, and handles Google refusing for lack of space; the clip isn't attached and the workout still saves.
+- **PT**: ☰ → **Exercise videos** lists every video (uncommented first) with ▶ Watch and a comment box. The comment goes in a **PT Comment** column on the same row, and the trainee sees the latest one on that exercise's card ("💬 PT on your 12 Dec video: …") and in Past workouts.
+- **Nothing is deleted** by the app. Removing a video from a card only detaches it from that workout; the clip stays in Drive.
+- Video and PT Comment are added to *Historical Data* the first time they're needed, in the next empty columns, like Set Type.
+
 ## Ask AI
 
 The app doesn't call any AI itself. **✦ Ask AI** opens a small window: you type a question (or tap an example), and **Copy** / **Share** puts it into text together with the history that matters, to paste or share into any AI app (ChatGPT, Claude, Gemini…). *What will be shared* shows that text in full. No name, email or sheet name is included.

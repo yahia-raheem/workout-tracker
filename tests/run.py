@@ -386,6 +386,66 @@ def past_workouts_edit_and_delete(E):
 
 HX_SHOWN = 15
 
+def attach_video(pg, i, size=4096, name='clip.mp4'):
+    with pg.expect_file_chooser() as fc:
+        pg.click(f'#card-{i} [data-act=vid-pick]')
+    fc.value.set_files({'name': name, 'mimeType': 'video/mp4', 'buffer': b'\0' * size})
+
+@test
+def exercise_video_upload_and_save(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        assert pg.locator('[data-act=vid-pick]').count() == 0                       # off until the PT turns it on
+        pg.evaluate("state.model.videos = true; renderLogger()")
+        i = 1
+        # Drive full: nothing attached, clear message
+        pg.evaluate("window.__demoDriveFree = 1000")
+        attach_video(pg, i); pg.wait_for_selector('.result.err'); assert 'Drive is full' in pg.inner_text('#modal')
+        assert pg.evaluate(f"state.entries[{i}].video") is None
+        pg.click('[data-act=close]'); pg.evaluate("window.__demoDriveFree = null")
+        # upload with progress, then saving is blocked while it runs
+        attach_video(pg, i); pg.wait_for_selector(f'#vid-{i} .vid-bar')
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
+        pg.click('#saveBtn'); assert 'still uploading' in pg.inner_text('#toast') and not pg.is_visible('#modal')
+        pg.wait_for_function(f"state.entries[{i}].video?.state === 'done'", timeout=10000); shot(pg, 'video_uploaded')
+        link = pg.evaluate(f"state.entries[{i}].video.link")
+        pg.wait_for_function(f"store.get(draftKey(state.day))?.entries[{i}]?.video?.link === {json.dumps(link)}", timeout=5000)
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="1"]', '9'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="1"]', '20')
+        n0 = len(book(pg, 'Historical Data'))
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        H = pg.evaluate("({ hr: state.model.history.headerRow, col: state.model.history.map.video })")
+        h = book(pg, 'Historical Data')
+        assert h[H['hr']][H['col']] == 'Video' and h[n0][H['col']] == link and (len(h[n0 + 1]) <= H['col'] or h[n0 + 1][H['col']] in ('', None)), (h[n0], h[n0 + 1])
+
+@test
+def exercise_video_pt_switch_review_and_comment(E):
+    with E.page('?demo&pt') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=tab][data-tab=plan]'); pg.wait_for_selector('[data-act=pl-videos]')
+        pg.click('[data-act=pl-videos]'); pg.wait_for_function("state.model.videos === true")
+        top = book(pg, 'Plan')[2]; assert top[top.index('Exercise videos (trainee):') + 1] == 'On', top
+        # a saved workout with a video
+        pg.click('[data-act=tab][data-tab=log]'); pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        i = 1; ex = pg.evaluate(f"state.entries[{i}].exercise")
+        attach_video(pg, i); pg.wait_for_function(f"state.entries[{i}].video?.state === 'done'", timeout=10000)
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok'); pg.click('[data-act=close]')
+        # the PT's review list
+        pg.click('#menuBtn'); pg.click('[data-act=vid-review]'); pg.wait_for_selector('.vr-item')
+        assert 'New' in pg.inner_text('.vr-item >> nth=0') and ex.lower() in pg.inner_text('.vr-item >> nth=0').lower()
+        pg.fill('[data-vr="0"]', 'Knees caving in, go 10 kg lighter.'); pg.click('[data-act=vr-save][data-k="0"]')
+        pg.wait_for_function("VR.items[0]?.comment && document.querySelector('.vr-tag.ok')", timeout=10000); shot(pg, 'video_review')
+        H = pg.evaluate("({ hr: state.model.history.headerRow, c: state.model.history.map.ptComment, v: state.model.history.map.video })")
+        h = book(pg, 'Historical Data'); assert h[H['hr']][H['c']] == 'PT Comment'
+        row = next(r for r in h[H['hr'] + 1:] if len(r) > H['v'] and r[H['v']])
+        assert row[H['c']] == 'Knees caving in, go 10 kg lighter.', row
+        # the trainee sees it on that exercise's card
+        pg.wait_for_function("state.model.historyRows.some(r => r.ptComment)", timeout=10000)
+        pg.click('[data-act=back-to-log]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        assert 'Knees caving in' in pg.inner_text(f'#card-{i} .pt-vnote')
+        # and in Past workouts
+        open_menu_item(pg, 'hx-workouts'); pg.wait_for_selector('.hx-item'); pg.click('[data-act=hx-open][data-k="0"]'); pg.wait_for_selector('.hx-set')
+        assert '▶ Watch video' in pg.inner_text('#app') and 'Knees caving in' in pg.inner_text('#app')
+
 CAPTURE_COPY = "window.__copied = null; navigator.clipboard.writeText = async t => { window.__copied = t; };"
 
 @test

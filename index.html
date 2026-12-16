@@ -398,6 +398,20 @@
   .set-done.t-w:not(.on) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
   .set-done.t-d:not(.on) { color: #6aa8ff; border-color: color-mix(in srgb, #6aa8ff 55%, transparent); }
   .set-done.t-xf:not(.on) { color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
+  .vid-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0 4px; font-size: 14px; }
+  .vid-box.err { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+  .vid-box small { display: block; margin-top: 4px; font-size: 12.5px; }
+  .vid-box .row-sb { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .vid-box .text-btn { font-size: 14px; padding: 0; }
+  .vid-bar { height: 5px; background: var(--line); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  .vid-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+  .pt-vnote { border-left: 3px solid var(--accent); padding-left: 10px; }
+  .card-foot { flex-wrap: wrap; row-gap: 4px; }
+  .hx-vid { margin: 2px 0 6px; } .hx-vid .text-btn { font-size: 14px; padding: 0; } .hx-vid p { margin: 4px 0 0; }
+  .vr-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .vr-item textarea { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; color: var(--text); font: inherit; margin-top: 8px; }
+  .vr-tag { font-size: 12px; font-weight: 700; border-radius: 6px; padding: 2px 7px; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+  .vr-tag.ok { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
   .ask-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
   .ask-chips button { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 11px; color: var(--muted); font-size: 13px; text-align: left; }
   #askQ { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px; color: var(--text); font: inherit; resize: vertical; }
@@ -479,7 +493,7 @@ const CONFIG = {
   API_KEY:   'AIzaSyD1iFsWE8t8GgWtbkhyuOKq9RjFzjvzI9I',
   APP_ID:    '869347169890',   // numeric Cloud project number
 };
-// drive.file = the app can only touch files you pick with the Picker.
+// drive.file = the app can only touch files you pick with the Picker, and files it creates itself (exercise videos).
 const SCOPES = 'https://www.googleapis.com/auth/drive.file';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const isMobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -550,10 +564,10 @@ const SCHEMA = {
   history: { tab: 'Historical Data', label: 'Historical Data',
     cols: { date: /^date/, day: /^day$/, category: /^category$/, exercise: /^exercise$/, set: /^set( ?#| no\.?)?$/,
             targetReps: /^target reps?$/, actualReps: /^actual reps?$/, targetWgt: /^target (wgt|weight)/,
-            actualWgt: /^actual (wgt|weight)/, notes: /^notes?$/, plan: /^plan( name)?$/, setType: /^set ?type$/ },
+            actualWgt: /^actual (wgt|weight)/, notes: /^notes?$/, plan: /^plan( name)?$/, setType: /^set ?type$/, video: /^video$/, ptComment: /^pt comments?$/ },
     names: { date: 'Date', day: 'Day', category: 'Category', exercise: 'Exercise', set: 'Set', targetReps: 'Target Reps',
-             actualReps: 'Actual Reps', targetWgt: 'Target Wgt', actualWgt: 'Actual Wgt', notes: 'Notes', plan: 'Plan Name', setType: 'Set Type' },
-    // setType is optional: added by the app (in the next empty column) the first time a set is tagged
+             actualReps: 'Actual Reps', targetWgt: 'Target Wgt', actualWgt: 'Actual Wgt', notes: 'Notes', plan: 'Plan Name', setType: 'Set Type', video: 'Video', ptComment: 'PT Comment' },
+    // setType, video and ptComment are optional: each is added by the app (in the next empty column) the first time it's needed
     required: ['date', 'day', 'category', 'exercise', 'set', 'targetReps', 'actualReps', 'targetWgt', 'actualWgt', 'notes', 'plan'] },
 };
 
@@ -652,7 +666,7 @@ const fileSlug = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-
 async function ensureToken() { if (!DEMO && !tokenValid()) await requestToken(); }
 
 // The app's own scripts are versioned (tools/stamp.py) so the service worker can keep them safely.
-const APP_VERSION = '8b6f5ac488';
+const APP_VERSION = '3a295e9251';
 // Lazy scripts depend on progress.js / rest.js, which load at the end of the page: when they come
 // from the cache they can arrive first, so they wait until the page has finished loading.
 const pageReady = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r, { once: true }) : r());
@@ -948,13 +962,15 @@ function parseWorkbook(meta, raw, tabs) {
         m.cardioTarget = v > 0 ? v : null;
         break;
       }
-      // Ask AI for the trainee: an "Ask AI (trainee):" label above the table, On/Off to its right (missing = Off)
-      for (const [ri, r] of raw.plan.slice(0, h.row).entries()) {
-        const i = (r || []).findIndex(c => /^ask\s*ai/i.test(String(c ?? '').trim()));
-        if (i < 0) continue;
-        m.planMeta.askAiCell = { row: ri, col: i };
-        m.askAi = /^(on|yes|true|1)$/i.test(String(r[i + 1] ?? '').trim());
-        break;
+      // Trainee switches set by the PT: a label above the table, On/Off to its right (missing = Off)
+      for (const [key, f] of Object.entries(PLAN_FLAGS)) {
+        for (const [ri, r] of raw.plan.slice(0, h.row).entries()) {
+          const i = (r || []).findIndex(c => f.re.test(String(c ?? '').trim()));
+          if (i < 0) continue;
+          m.planMeta[key + 'Cell'] = { row: ri, col: i };
+          m[key] = /^(on|yes|true|1)$/i.test(String(r[i + 1] ?? '').trim());
+          break;
+        }
       }
       for (const [ri, r] of raw.plan.slice(0, h.row).entries()) {
         const i = (r || []).findIndex(c => norm(c).startsWith('plan name'));
@@ -1004,7 +1020,8 @@ function parseWorkbook(meta, raw, tabs) {
         const ex = String(r[h.map.exercise] ?? '').trim(); if (!ex) return;
         addHistory(m, { date: r[h.map.date] ?? '', exercise: ex, set: String(r[h.map.set] ?? '').trim(), reps: String(r[h.map.actualReps] ?? '').trim(), wgt: String(r[h.map.actualWgt] ?? '').trim(), notes: String(r[h.map.notes] ?? '').trim(),
           day: String(r[h.map.day] ?? '').trim(), plan: String(r[h.map.plan] ?? '').trim(), category: String(r[h.map.category] ?? '').trim(),
-          type: 'setType' in h.map ? setTypeOf(r[h.map.setType]) : '' });
+          type: 'setType' in h.map ? setTypeOf(r[h.map.setType]) : '',
+          video: 'video' in h.map ? String(r[h.map.video] ?? '').trim() : '', ptComment: 'ptComment' in h.map ? String(r[h.map.ptComment] ?? '').trim() : '' });
       });
       const last = m.historyRows.length ? m.historyRows[m.historyRows.length - 1].date : null;
       add('ok', `Historical Data: ${m.historyRows.length} logged sets${last ? `, last entry ${last}` : ''}. New sets will be added below them.`);
@@ -1107,6 +1124,36 @@ async function ptHash(password, cfg) {
 const ptActive = () => state.pt === true;
 // Ask AI shows for the trainee only once the PT has turned it on for this sheet (Plan tab); always in PT mode.
 const askAiOn = () => ptActive() || state.model?.askAi === true;
+const videosOn = () => ptActive() || state.model?.videos === true;
+// The PT's latest comment on a video of this exercise (Historical Data → PT Comment), shown on its card.
+function ptVideoNoteHTML(e) {
+  if (isCardio(e)) return '';
+  const r = [...(state.model.historyRows || [])].reverse().find(x => x.ptComment && norm(x.exercise) === norm(e.exercise));
+  if (!r) return '';
+  const d = typeof toDay === 'function' ? toDay(r.date) : null, when = d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : r.date;
+  return `<p class="note pt-vnote" dir="auto">💬 <b>PT on your ${esc(when)} video:</b> ${esc(r.ptComment)}</p>`;
+}
+// The clip attached to a card this session: uploading (with progress), uploaded, or failed.
+function videoBlockHTML(e, i) {
+  const v = e.video; if (!v) return '';
+  const mb = v.size ? ` · ${Math.max(1, Math.round(v.size / 1048576))} MB` : '';
+  if (v.state === 'uploading') return `<div class="vid-box"><div class="row-sb"><span>🎥 Uploading ${v.pct || 0}%${mb}</span><button class="text-btn" data-act="vid-cancel" data-i="${i}">Cancel</button></div>
+    <div class="vid-bar"><i style="width:${v.pct || 0}%"></i></div><small class="muted">Keep the app open until it finishes.</small></div>`;
+  if (v.state === 'done') return `<div class="vid-box"><div class="row-sb"><span>🎥 Video uploaded${mb}</span><button class="text-btn danger" data-act="vid-remove" data-i="${i}">Remove</button></div>
+    <small class="muted">Saved with this workout. Anyone with the link can watch it.</small></div>`;
+  return `<div class="vid-box err"><div class="row-sb"><span>🎥 Upload didn't finish</span><span>${VID_FILES.has(e.uid) ? `<button class="text-btn" data-act="vid-retry" data-i="${i}">Retry</button> ` : ''}<button class="text-btn danger" data-act="vid-remove" data-i="${i}">Remove</button></span></div>
+    <small class="muted">${esc(v.err || 'Pick the clip again to retry.')}</small></div>`;
+}
+const VID_FILES = new Map();          // entry uid → the picked File (memory only, so a retry can resend it)
+function refreshVideoBlock(e) { const i = state.entries.indexOf(e); const el = i >= 0 && document.getElementById(`vid-${i}`); if (el) el.innerHTML = videoBlockHTML(e, i); }
+async function videoAct(act, i) {
+  try { if (typeof pickVideo !== 'function') await loadScript('video.js'); } catch (err) { return toast(err.message, 4000); }
+  ({ 'vid-pick': () => pickVideo(i), 'vid-retry': () => retryVideo(i), 'vid-cancel': () => cancelVideo(i), 'vid-remove': () => removeVideo(i), 'vid-review': () => renderVideoReview() })[act]?.();
+}
+const PLAN_FLAGS = {
+  askAi: { re: /^ask\s*ai/i, label: 'Ask AI (trainee):' },
+  videos: { re: /^exercise videos/i, label: 'Exercise videos (trainee):' },
+};
 async function askAI(kind, i) {
   try { if (typeof openAsk !== 'function') await loadScript('askai.js'); openAsk(kind, i); }
   catch (err) { toast(err.message, 4000); }
@@ -1415,7 +1462,11 @@ function startLogging(day) {
   state.day = day;
   store.set(`wl:lastDay:${state.sheet.id}`, day);
   const draft = store.get(draftKey(day));
-  if (draft?.entries?.length) { state.entries = draft.entries; state.restored = true; }
+  if (draft?.entries?.length) {
+    state.entries = draft.entries; state.restored = true;
+    // an upload can't survive a reload: the clip has to be picked again
+    state.entries.forEach(e => { if (e.video?.state === 'uploading' && !VID_FILES.has(e.uid)) Object.assign(e.video, { state: 'error', err: 'The upload was interrupted. Pick the clip again.' }); });
+  }
   else { state.entries = entriesForDay(day); state.restored = false; }
   applyTargetSets();
   renderLogger();
@@ -1456,7 +1507,7 @@ let draftTimer;
 function saveDraft() {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => {
-    const any = state.entries.some(e => e.adhoc || e.swappedFrom || e.sets.some(s => isFilled(s) || s.note));
+    const any = state.entries.some(e => e.adhoc || e.swappedFrom || e.video || e.sets.some(s => isFilled(s) || s.note));
     if (any) store.set(draftKey(state.day), { entries: state.entries, at: Date.now() }); else store.del(draftKey(state.day));
     document.querySelectorAll('.day').forEach(b => b.classList.toggle('draft', !!store.get(draftKey(b.dataset.day))));
   }, 300);
@@ -1466,6 +1517,7 @@ function collectRows(when) {
   const rows = [];
   for (const e of state.entries) e.sets.forEach((s, j) => {
     if (!isFilled(s)) return;
+    const firstOfEx = !rows.some(r => r.exercise === e.exercise && r.day === state.day);
     const p = prevOf(e, j);
     const wgt = toKg(s.wgt, unitOf(e));
     const ts = targetFor(e)?.sets[j], pt = tgtFilled(ts);      // the PT's target for this set, when there is one
@@ -1473,33 +1525,37 @@ function collectRows(when) {
       targetReps: pt && str(ts.reps) ? num(ts.reps) : num(e.targetReps), actualReps: num(s.reps),
       targetWgt: isCardio(e) ? '' : pt && str(ts.wgt) ? num(ts.wgt) : p && String(p.wgt).trim() !== '' ? num(p.wgt) : wgt,   // otherwise last session's weight for this set
       actualWgt: wgt, notes: [(s.note || '').trim(), pt ? 'PT target' : '', e.swappedFrom ? `instead of ${e.swappedFrom.exercise}` : ''].filter(Boolean).join(' · '), plan: state.model.planName,
-      setType: isCardio(e) ? '' : s.type || '' });
+      setType: isCardio(e) ? '' : s.type || '', video: firstOfEx && e.video?.state === 'done' ? e.video.link : '' });
   });
   return rows;
 }
 
-// Set Type column: only needed once a set is tagged. If the tab doesn't have it, its header goes in the
-// first column after the last header that is empty in every row (formulas count as used), so no
-// existing column moves and nothing the sheet's dashboards read changes.
-async function ensureSetTypeCol(id, tab) {
-  const H = state.model.history, cc = tab.columnCount || 26;
+// Optional Historical Data columns (Set Type, Video, PT Comment): only added once needed. If the tab doesn't
+// have one, its header goes in the first column after the last header that is empty in every row
+// (formulas count as used), so no existing column moves and nothing the sheet's dashboards read changes.
+async function ensureHistCol(key, tab) {
+  const H = state.model.history, id = state.sheet.id, spec = SCHEMA.history;
+  if (key in H.map) return;
+  if (!tab) { const meta = await state.ds.meta(id); tab = meta.sheets.find(t => t.sheetId === H.sheetId) || meta.sheets.find(t => t.title === H.title); }
+  const cc = tab.columnCount || 26;
   const read = (state.ds.batchGetFormulas || state.ds.batchGet).bind(state.ds);
   const [all] = await read(id, [`${q(tab.title)}!A1:${colLetter(cc - 1)}`]);
-  const found = (all[H.headerRow] || []).findIndex(c => /^set ?type$/.test(norm(c)));
-  if (found >= 0) { H.map.setType = found; return; }
+  const found = (all[H.headerRow] || []).findIndex(c => spec.cols[key].test(norm(c)));
+  if (found >= 0) { H.map[key] = found; return; }
   let c = Math.max(...Object.values(H.map)) + 1;
   while (all.some(r => String(r?.[c] ?? '').trim() !== '')) c++;
   if (c >= cc) await state.ds.addColumns(id, tab.sheetId, c - cc + 1);
-  await state.ds.update(id, `${q(tab.title)}!${colLetter(c)}${H.headerRow + 1}`, [['Set Type']]);
-  H.map.setType = c;
+  await state.ds.update(id, `${q(tab.title)}!${colLetter(c)}${H.headerRow + 1}`, [[spec.names[key]]]);
+  H.map[key] = c;
 }
+const ensureSetTypeCol = (id, tab) => ensureHistCol('setType', tab);
 
 async function writeRows(objs, { checkDuplicate = false } = {}) {
   const H = state.model.history, id = state.sheet.id;
   // Re-read the tab right before writing so we append after the true last row.
   const meta = await state.ds.meta(id);
   const tab = meta.sheets.find(s => s.sheetId === H.sheetId) || meta.sheets.find(s => s.title === H.title);
-  if (objs.some(o => o.setType) && !('setType' in H.map)) await ensureSetTypeCol(id, tab);
+  for (const k of ['setType', 'video']) if (objs.some(o => o[k]) && !(k in H.map)) await ensureHistCol(k, tab);
   const cols = Object.values(H.map), minCol = Math.min(...cols), maxCol = Math.max(...cols);
   const [fresh] = await state.ds.batchGet(id, [`${q(tab.title)}!A1:${colLetter(maxCol)}`]);
   const lastUsed = Math.max(fresh.length, H.headerRow + 1);          // 1-based
@@ -1703,15 +1759,17 @@ function cardHTML(e, i) {
       </div>
     </div>
     ${e.notes ? `<p class="note" dir="auto">${esc(e.notes)}</p>` : ''}
+    ${ptVideoNoteHTML(e)}
     ${tg ? `<div class="pt-band"><span aria-hidden="true">🧑‍🏫</span><span><b>Your PT's targets for today.</b> Tap a target to copy it, or tick ✓ when the set is done.</span></div>` : ''}
     <div class="sets">
       <div class="set-row head"><span class="center">Set</span>${tg ? '<span class="pt-head">PT target</span>' : '<span>Previous</span>'}<span class="center">Reps</span><span class="center">${unitOf(e)}</span><span></span></div>
       ${e.sets.map((s, j) => setHTML(e, i, s, j)).join('')}
     </div>
+    <div id="vid-${i}">${videoBlockHTML(e, i)}</div>
     <div class="card-foot">
       <button class="text-btn" data-act="addset" data-i="${i}">+ Set</button>
       ${e.sets.length > 1 ? `<button class="text-btn" data-act="rmset" data-i="${i}">− Set</button>` : ''}
-      <span style="flex:1"></span>${askAiOn() ? `<button class="text-btn" data-act="ask-ex" data-i="${i}">✦ Ask AI</button>` : ''}${e.adhoc ? `<button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
+      <span style="flex:1"></span>${videosOn() ? `<button class="text-btn" data-act="vid-pick" data-i="${i}">🎥 Video</button>` : ''}${askAiOn() ? `<button class="text-btn" data-act="ask-ex" data-i="${i}">✦ Ask AI</button>` : ''}${e.adhoc ? `<button class="text-btn danger" data-act="rmex" data-i="${i}">Remove</button>` : `<button class="text-btn" data-act="swap" data-i="${i}">⇄ Swap</button>`}
     </div>
   </section>`;
 }
@@ -1847,6 +1905,8 @@ function missingReport() {
   return out.sort((a, b) => b.none - a.none);
 }
 function showConfirm() {
+  const up = state.entries.find(e => e.video?.state === 'uploading');
+  if (up) return toast(`The ${cap(up.exercise)} video is still uploading. Wait for it to finish, or cancel it.`, 4000);
   const items = state.entries.filter(e => e.sets.some(isFilled));
   const expired = !DEMO && !tokenValid();
   const miss = missingReport(), skipped = miss.filter(m => m.none);
@@ -1869,6 +1929,7 @@ function showDemoWrite(range, rows) {
 }
 function showMenu() {
   openModal(`<h3>Menu</h3>
+    ${state.model?.history && ptActive() ? `<button class="btn ghost block" data-act="vid-review" style="margin-bottom:10px">Exercise videos</button>` : ''}
     ${state.model?.history ? `<button class="btn ghost block" data-act="hx-workouts" style="margin-bottom:10px">Past workouts</button>
       <button class="btn ghost block" data-act="hx-body" style="margin-bottom:10px">Body measurements</button>` : ''}
     ${state.model ? `<button class="btn ghost block" data-act="show-checks" style="margin-bottom:10px">Sheet check results</button>` : ''}
@@ -1935,6 +1996,7 @@ document.addEventListener('click', async ev => {
     case 'ob-send': flushOutbox({ interactive: true }); break;
     case 'ask-day': askAI('day'); break;
     case 'ask-tg': askAI('tg'); break;
+    case 'vid-review': closeModal(); if (state.offline) { toast('This needs a connection.'); break; } saveDraft(); videoAct('vid-review'); window.scrollTo({ top: 0 }); break;
     case 'hx-workouts': case 'hx-body':
       closeModal();
       if (state.offline) { toast('This needs a connection. Sign in from the banner once you\'re online.', 3500); break; }
@@ -2013,6 +2075,7 @@ document.addEventListener('click', async ev => {
     case 'rmex': state.entries.splice(i, 1); renderLogger(); saveDraft(); break;
     case 'swap': showSwap(i); break;
     case 'ask-ex': askAI('ex', i); break;
+    case 'vid-pick': case 'vid-retry': case 'vid-cancel': case 'vid-remove': videoAct(act, i); break;
     case 'swap-ok': doSwap(i); break;
     case 'unswap': {
       const n = e.sets.filter(isFilled).length;
@@ -2085,8 +2148,8 @@ $('#menuBtn').addEventListener('click', showMenu);
   catch (e) { canOffline ? openOffline(last, cache) : renderSignin(e.message); }
 })();
 </script>
-<script src="progress.js?v=8b6f5ac488"></script>
-<script src="rest.js?v=8b6f5ac488"></script>
-<script src="install.js?v=8b6f5ac488"></script>
+<script src="progress.js?v=3a295e9251"></script>
+<script src="rest.js?v=3a295e9251"></script>
+<script src="install.js?v=3a295e9251"></script>
 </body>
 </html>

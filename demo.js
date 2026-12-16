@@ -158,14 +158,25 @@ const DemoSource = (() => {
   window.__demoBook = book;   // for tests and the "rows written" view
   const ids = { 'Plan': 1, 'Settings': 2, 'Historical Data': 3, 'Body Data': 4, 'Tracker': 0 };
   const tabOf = range => range.match(/^'((?:[^']|'')+)'!/)[1].replace(/''/g, "'");
+  const colNo = l => l.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  // the rows and columns of a tab that an A1 range covers; trailing empty rows are dropped, as Sheets does
+  const cut = (t, range) => {
+    const m = range.match(/!([A-Z]+)(\d*)(?::([A-Z]+)(\d*))?$/); if (!m) return t;
+    const c0 = colNo(m[1]), r0 = m[2] ? Number(m[2]) - 1 : 0;
+    const c1 = m[3] ? colNo(m[3]) : (m[4] === undefined && m[2] ? c0 : 1e9), r1 = m[4] ? Number(m[4]) - 1 : (m[3] ? 1e9 : (m[2] ? r0 : 1e9));
+    const out = t.slice(r0, r1 + 1).map(row => (row || []).slice(c0, c1 + 1));
+    while (out.length && !out[out.length - 1].some(c => String(c ?? '') !== '')) out.pop();
+    return out;
+  };
   return {
     async meta() { await sleep(250); return { title: book.title, sheets: Object.keys(book.tabs).map(t => ({ title: t, sheetId: ids[t], rowCount: Math.max(1000, book.tabs[t].length), columnCount: 26 })) }; },
     async addColumns() { await sleep(100); },
+    // Like the Sheets API: only the cells inside the range (A1, A1:C9, A1:Z or a whole tab).
     async batchGet(id, ranges) {
       await sleep(250);
-      return ranges.map(r => { const t = book.tabs[tabOf(r)]; if (!t) throw Object.assign(new Error('Unable to parse range: ' + r), { status: 400 }); return t.map(row => row.map(c => String(c ?? ''))); });
+      return ranges.map(r => { const t = book.tabs[tabOf(r)]; if (!t) throw Object.assign(new Error('Unable to parse range: ' + r), { status: 400 }); return cut(t, r).map(row => row.map(c => String(c ?? ''))); });
     },
-    async batchGetRaw(id, ranges) { await sleep(250); return ranges.map(r => book.tabs[tabOf(r)].map(row => row.slice())); },
+    async batchGetRaw(id, ranges) { await sleep(250); return ranges.map(r => cut(book.tabs[tabOf(r)], r).map(row => row.slice())); },
     async addRows() {},
     async addSheet(id, title) { await sleep(200); book.tabs[title] = []; ids[title] = Math.max(...Object.values(ids)) + 1; return ids[title]; },
     async update(id, range, values) {
