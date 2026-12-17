@@ -219,7 +219,7 @@ def plan_file_roundtrip(E):
 def pt_targets(E):
     with E.page('?demo&pt') as pg:
         pg.click('[data-act=tab][data-tab=targets]'); pg.wait_for_selector('#tgBar')
-        nxt = pg.evaluate('TG.day'); i = pg.evaluate("TG.ex.findIndex(x => /press/.test(x.exercise))")
+        nxt = pg.evaluate("TG.day"); i = pg.evaluate("TG.ex.findIndex(x => !isCardioCat(x.category))")
         for j, (r, w) in enumerate([('12', '40'), ('10', '42.5'), ('8', '45')]):
             pg.fill(f'[data-tf=reps][data-i="{i}"][data-j="{j}"]', r); pg.fill(f'[data-tf=wgt][data-i="{i}"][data-j="{j}"]', w)
         pg.click('#tgBar [data-act=tg-save]'); pg.wait_for_selector('.result.ok'); pg.click('[data-act=close]')
@@ -397,19 +397,22 @@ def exercise_video_upload_and_save(E):
         pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
         assert pg.locator('[data-act=vid-pick]').count() == 0                       # off until the PT turns it on
         pg.evaluate("state.model.videos = true; renderLogger()")
+        # cards with a demo video (▶) show no upload box until a clip is added
+        assert pg.evaluate("state.entries.some(e => e.video)"), 'demo plan should have demo videos'
+        assert pg.evaluate("[...document.querySelectorAll('[id^=vid-]')].every(el => el.innerHTML.trim() === '')")
         i = 1
         # Drive full: nothing attached, clear message
         pg.evaluate("window.__demoDriveFree = 1000")
         attach_video(pg, i); pg.wait_for_selector('.result.err'); assert 'Drive is full' in pg.inner_text('#modal')
-        assert pg.evaluate(f"state.entries[{i}].video") is None
+        assert pg.evaluate(f"state.entries[{i}].clip") is None
         pg.click('[data-act=close]'); pg.evaluate("window.__demoDriveFree = null")
         # upload with progress, then saving is blocked while it runs
         attach_video(pg, i); pg.wait_for_selector(f'#vid-{i} .vid-bar')
         pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
         pg.click('#saveBtn'); assert 'still uploading' in pg.inner_text('#toast') and not pg.is_visible('#modal')
-        pg.wait_for_function(f"state.entries[{i}].video?.state === 'done'", timeout=10000); shot(pg, 'video_uploaded')
-        link = pg.evaluate(f"state.entries[{i}].video.link")
-        pg.wait_for_function(f"store.get(draftKey(state.day))?.entries[{i}]?.video?.link === {json.dumps(link)}", timeout=5000)
+        pg.wait_for_function(f"state.entries[{i}].clip?.state === 'done'", timeout=10000); shot(pg, 'video_uploaded')
+        link = pg.evaluate(f"state.entries[{i}].clip.link")
+        pg.wait_for_function(f"store.get(draftKey(state.day))?.entries[{i}]?.clip?.link === {json.dumps(link)}", timeout=5000)
         pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="1"]', '9'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="1"]', '20')
         n0 = len(book(pg, 'Historical Data'))
         pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
@@ -426,7 +429,7 @@ def exercise_video_pt_switch_review_and_comment(E):
         # a saved workout with a video
         pg.click('[data-act=tab][data-tab=log]'); pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
         i = 1; ex = pg.evaluate(f"state.entries[{i}].exercise")
-        attach_video(pg, i); pg.wait_for_function(f"state.entries[{i}].video?.state === 'done'", timeout=10000)
+        attach_video(pg, i); pg.wait_for_function(f"state.entries[{i}].clip?.state === 'done'", timeout=10000)
         pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
         pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok'); pg.click('[data-act=close]')
         # the PT's review list

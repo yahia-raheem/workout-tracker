@@ -16,7 +16,7 @@ const mbOf = b => Math.max(1, Math.round(b / 1048576));
 /* ----------------------------------- picking ----------------------------------- */
 function pickVideo(i) {
   const e = state.entries[i]; if (!e) return;
-  if (e.video?.state === 'uploading') return toast('A video is already uploading for this exercise.');
+  if (e.clip?.state === 'uploading') return toast('A video is already uploading for this exercise.');
   if (state.offline || !navigator.onLine) return openModal(`<h3>Videos need a connection</h3><p>Uploading a video needs internet. You can keep logging; add the video once you have a signal.</p><button class="btn block" data-act="close">OK</button>`);
   const inp = Object.assign(document.createElement('input'), { type: 'file', accept: 'video/*' });
   inp.style.display = 'none'; document.body.appendChild(inp);
@@ -25,7 +25,7 @@ function pickVideo(i) {
 }
 function checkVideo(i, f) {
   const e = state.entries[i];
-  const replace = e.video?.state === 'done' ? '<p class="small muted">It replaces the video already attached to this exercise. That clip stays in your Drive.</p>' : '';
+  const replace = e.clip?.state === 'done' ? '<p class="small muted">It replaces the video already attached to this exercise. That clip stays in your Drive.</p>' : '';
   if (f.size > VID_WARN_BYTES) {
     VID.pending = { i, f };
     return openModal(`<h3>That's a big clip (${mbOf(f.size)} MB)</h3>
@@ -39,19 +39,19 @@ function checkVideo(i, f) {
 /* ----------------------------------- uploading ----------------------------------- */
 async function uploadVideo(e, f) {
   VID_FILES.set(e.uid, f);
-  e.video = { name: f.name, size: f.size, state: 'uploading', pct: 0 };
+  e.clip = { name: f.name, size: f.size, state: 'uploading', pct: 0 };
   refreshVideoBlock(e); saveDraft();
   try {
     const r = DEMO ? await demoUpload(e, f) : await driveUpload(e, f);
-    if (e.video?.state !== 'uploading') return;                     // cancelled meanwhile
-    Object.assign(e.video, { state: 'done', pct: 100, fileId: r.id, link: r.link });
+    if (e.clip?.state !== 'uploading') return;                     // cancelled meanwhile
+    Object.assign(e.clip, { state: 'done', pct: 100, fileId: r.id, link: r.link });
     VID_FILES.delete(e.uid);
     refreshVideoBlock(e); saveDraft();
     toast(`${cap(e.exercise)} video uploaded`);
   } catch (err) {
-    if (!e.video || e.video.state !== 'uploading') return;
-    if (err.full) { e.video = null; VID_FILES.delete(e.uid); refreshVideoBlock(e); saveDraft(); return driveFullModal(err.full, f.size); }
-    Object.assign(e.video, { state: 'error', err: err instanceof AuthError ? 'Your Google sign-in expired. Sign in again (☰ → Sign out, then in) and tap Retry.' : (err.message || 'The upload stopped.') + ' Tap Retry.' });
+    if (!e.clip || e.clip.state !== 'uploading') return;
+    if (err.full) { e.clip = null; VID_FILES.delete(e.uid); refreshVideoBlock(e); saveDraft(); return driveFullModal(err.full, f.size); }
+    Object.assign(e.clip, { state: 'error', err: err instanceof AuthError ? 'Your Google sign-in expired. Sign in again (☰ → Sign out, then in) and tap Retry.' : (err.message || 'The upload stopped.') + ' Tap Retry.' });
     refreshVideoBlock(e); saveDraft();
   }
 }
@@ -59,12 +59,12 @@ function retryVideo(i) { const e = state.entries[i], f = e && VID_FILES.get(e.ui
 function cancelVideo(i) {
   const e = state.entries[i]; if (!e) return;
   VID.xhr.get(e.uid)?.abort(); VID.xhr.delete(e.uid); VID_FILES.delete(e.uid);
-  e.video = null; refreshVideoBlock(e); saveDraft();
+  e.clip = null; refreshVideoBlock(e); saveDraft();
 }
 function removeVideo(i) {
   const e = state.entries[i]; if (!e) return;
-  const was = e.video?.state === 'done';
-  VID_FILES.delete(e.uid); e.video = null; refreshVideoBlock(e); saveDraft();
+  const was = e.clip?.state === 'done';
+  VID_FILES.delete(e.uid); e.clip = null; refreshVideoBlock(e); saveDraft();
   if (was) toast('Removed from this workout. The clip stays in your Drive.', 3500);
 }
 function driveFullModal(free, size) {
@@ -113,7 +113,7 @@ function putChunk(e, session, f, from) {
     const x = new XMLHttpRequest(); VID.xhr.set(e.uid, x);
     x.open('PUT', session);
     if (from > 0) x.setRequestHeader('Content-Range', `bytes ${from}-${f.size - 1}/${f.size}`);
-    x.upload.onprogress = ev => { if (!ev.lengthComputable || !e.video) return; const pct = Math.min(99, Math.floor((from + ev.loaded) / f.size * 100)); if (pct !== e.video.pct) { e.video.pct = pct; refreshVideoBlock(e); } };
+    x.upload.onprogress = ev => { if (!ev.lengthComputable || !e.clip) return; const pct = Math.min(99, Math.floor((from + ev.loaded) / f.size * 100)); if (pct !== e.clip.pct) { e.clip.pct = pct; refreshVideoBlock(e); } };
     x.onload = () => {
       VID.xhr.delete(e.uid);
       if (x.status === 200 || x.status === 201) { try { resolve(JSON.parse(x.responseText)); } catch { reject(new Error('Unexpected answer from Google Drive.')); } }
@@ -153,7 +153,7 @@ async function videoFolder() {
 // Demo: a pretend upload with progress, no Drive involved.
 async function demoUpload(e, f) {
   if (window.__demoDriveFree != null && window.__demoDriveFree < f.size) throw Object.assign(new Error('Drive full'), { full: window.__demoDriveFree });
-  for (let p = 10; p < 100; p += 15) { await sleep(120); if (e.video?.state !== 'uploading') throw Object.assign(new Error('Cancelled'), { cancelled: true }); e.video.pct = p; refreshVideoBlock(e); }
+  for (let p = 10; p < 100; p += 15) { await sleep(120); if (e.clip?.state !== 'uploading') throw Object.assign(new Error('Cancelled'), { cancelled: true }); e.clip.pct = p; refreshVideoBlock(e); }
   const id = 'demo' + Math.random().toString(36).slice(2, 8);
   return { id, link: `https://drive.google.com/file/d/${id}/view` };
 }
