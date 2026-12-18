@@ -264,7 +264,7 @@ async function vrSave(k) {
 
 /* ----------------------------------- trainee: my videos ----------------------------------- */
 // The trainee's own clips, newest first, with the PT's comment. Delete sends the clip to their Drive
-// trash (restorable there for 30 days) and marks the sheet cell, so the video leaves both lists.
+// trash (restorable there for 30 days), marks the sheet cell and clears the PT's comment on it, so it leaves every list.
 const VID_DELETED = 'deleted by trainee';
 async function renderMyVideos() {
   setChrome({ menu: true });
@@ -288,7 +288,7 @@ function confirmDeleteVideo(k) {
   const x = VR.items[k]; if (!x) return;
   openModal(`<h3>Delete this video?</h3>
     <p>${esc(cap(x.exercise))}, ${esc(vrDate(x.date))}. It goes to your Google Drive trash (you can restore it there for 30 days), and your PT can no longer watch it.</p>
-    ${x.comment ? '<p class="small muted">Your PT\'s comment stays with that workout.</p>' : ''}
+    ${x.comment ? '<p class="small muted">Your PT\'s comment on it is deleted too.</p>' : ''}
     <button class="btn danger block" data-act="my-vid-del-yes" data-k="${k}">Delete video</button>
     <button class="btn ghost block" data-act="close" style="margin-top:10px">Keep it</button>`);
 }
@@ -311,6 +311,7 @@ async function deleteMyVideo(k) {
       }
     }
     await state.ds.update(state.sheet.id, cell, [[VID_DELETED]], 'RAW');
+    if ('ptComment' in M && x.comment) await state.ds.update(state.sheet.id, `${q(H.title)}!${colLetter(M.ptComment)}${x.sheetRow}:${colLetter(M.ptComment)}${x.sheetRow}`, [['']], 'RAW');   // its comment goes with it
     closeModal(); toast('Video deleted. It\'s in your Google Drive trash for 30 days.', 3500);
     refreshModelQuiet();
     renderMyVideos();

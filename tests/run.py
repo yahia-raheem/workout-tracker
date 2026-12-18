@@ -387,6 +387,63 @@ def past_workouts_edit_and_delete(E):
 HX_SHOWN = 15
 
 @test
+def save_checks_values_repeats_and_failed_video(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        n0 = len(book(pg, 'Historical Data'))
+        # not a number / negative: no save, the field is shown
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '-5'); pg.fill('input[data-f=wgt][data-i="1"][data-j="0"]', '20')
+        pg.click('#saveBtn'); assert not pg.is_visible('#modal.open') and 'valid number of reps' in pg.inner_text('#toast')
+        assert pg.evaluate("document.activeElement.dataset.f") == 'reps'
+        # unusually high: warned, still saves
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '10'); pg.fill('input[data-f=wgt][data-i="1"][data-j="0"]', '450')
+        pg.evaluate("state.model.videos = true; renderLogger()"); pg.evaluate("window.__demoUploadFail = true")
+        attach_video(pg, 2); pg.wait_for_timeout(500)
+        pg.click('#saveBtn'); m = pg.inner_text('#modal')
+        assert 'Unusually high' in m and '450 kg' in m and "video didn't upload" in m and 'already saved' not in m, m
+        pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        assert 'was added' in pg.inner_text('.result.ok') or 'were added' in pg.inner_text('.result.ok')
+        # the same day again today: warned
+        pg.click('[data-act=close]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '10')
+        pg.click('#saveBtn'); assert 'You already saved' in pg.inner_text('#modal')
+        pg.keyboard.press('Escape'); assert not pg.is_visible('#modal.open')                     # Escape closes it
+
+@test
+def warmup_only_session_and_typed_set_types(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        before = pg.evaluate("nextPlanDay().day")
+        pg.click('#card-1 [data-act=note][data-j="0"]'); pg.click('#card-1 [data-act=set-type][data-j="0"][data-t="warm-up"]')
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '15'); pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        assert 'was added' in pg.inner_text('.result.ok')
+        assert pg.evaluate("nextPlanDay().day") == before, 'one warm-up set alone does not move the rotation'
+        r = pg.evaluate("['Warm Up', 'w', 'Drop set', 'D', 'to failure', 'F', 'normal', ''].map(setTypeOf)")
+        assert r == ['warm-up', 'warm-up', 'drop', 'drop', 'failure', 'failure', '', ''], r
+
+@test
+def discard_uses_app_popup(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        pg.fill('input[data-f=reps][data-i="1"][data-j="0"]', '10')
+        pg.click('[data-act=day][data-day="lower A"]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_selector('[data-act=discard]')
+        pg.click('[data-act=discard]'); assert 'discard these entries?' in pg.inner_text('#modal').lower()
+        pg.click('[data-act=discard][data-sure="1"]'); pg.wait_for_timeout(300)
+        assert pg.evaluate("state.entries[1].sets[0].reps") == '' and not pg.evaluate("store.get(draftKey('upper A'))")
+
+@test
+def lazy_screens_cached_for_offline(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.evaluate("navigator.serviceWorker.ready")
+        pg.wait_for_function("navigator.serviceWorker.controller", timeout=10000) if pg.evaluate("!navigator.serviceWorker.controller") else None
+        pg.evaluate("prefetchLazy()"); pg.wait_for_timeout(1500)
+        pg.context.set_offline(True)
+        pg.evaluate("state.model.askAi = true; renderLogger()")
+        pg.click('#card-1 [data-act=ask-ex]'); pg.wait_for_selector('#askQ', timeout=5000)        # loads from the phone's cache
+        pg.click('.modal-x'); open_menu_item(pg, 'hx-workouts'); pg.wait_for_timeout(300)
+        assert 'needs a connection' in pg.inner_text('#toast')
+
+@test
 def video_unsaved_clip_cases(E):
     with E.page('?demo') as pg:
         pg.on('dialog', lambda d: d.accept())
@@ -413,7 +470,7 @@ def video_unsaved_clip_cases(E):
         # 5. discard the day's entries: its clip is trashed too
         attach_video(pg, i); done(); id3 = clip()['fileId']
         pg.click('[data-act=day][data-day="lower A"]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_selector('[data-act=discard]')
-        pg.click('[data-act=discard]'); pg.wait_for_timeout(300)
+        pg.click('[data-act=discard]'); assert 'Drive trash' in pg.inner_text('#modal'); pg.click('[data-act=discard][data-sure="1"]'); pg.wait_for_timeout(300)
         assert clip() is None and id3 in trashed(), trashed()
         # 6. switch day while it's uploading: it lands on the right card, and saving works
         pg.evaluate("window.__demoUploadStepMs = 300"); attach_video(pg, i); pg.wait_for_selector(f'#vid-{i} .vid-bar')
@@ -510,6 +567,14 @@ def exercise_video_pt_switch_review_and_comment(E):
         # and in Past workouts
         open_menu_item(pg, 'hx-workouts'); pg.wait_for_selector('.hx-item'); pg.click('[data-act=hx-open][data-k="0"]'); pg.wait_for_selector('.hx-set')
         assert '▶ Watch video' in pg.inner_text('#app') and 'Knees caving in' in pg.inner_text('#app')
+        # deleting the video (My videos) clears the comment too, so the card no longer shows it
+        pg.evaluate("renderMyVideos()"); pg.wait_for_selector('[data-act=my-vid-del]')
+        pg.click('[data-act=my-vid-del][data-k="0"]'); assert 'comment on it is deleted too' in pg.inner_text('#modal')
+        pg.click('[data-act=my-vid-del-yes]'); pg.wait_for_function("!VR.busy && !document.querySelector('.vr-item')", timeout=10000)
+        h = book(pg, 'Historical Data'); assert row[H['c']] and all((len(r) <= H['c'] or not r[H['c']]) for r in h[H['hr'] + 1:])
+        pg.wait_for_function("!state.model.historyRows.some(r => r.ptComment)", timeout=8000)
+        pg.click('[data-act=back-to-log]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        assert pg.locator(f'#card-{i} .pt-vnote').count() == 0
 
 CAPTURE_COPY = "window.__copied = null; navigator.clipboard.writeText = async t => { window.__copied = t; };"
 
