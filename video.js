@@ -168,7 +168,7 @@ async function vrLoad() {
   if (!('video' in M)) return items;
   rows.forEach((r, k) => {
     if (k <= H.headerRow) return;
-    const link = String(r[M.video] ?? '').trim(); if (!link) return;
+    const link = String(r[M.video] ?? '').trim(); if (!/^https?:\/\//i.test(link)) return;   // empty, or "deleted by trainee"
     const date = String(r[M.date] ?? '').trim(), day = String(r[M.day] ?? '').trim(), ex = String(r[M.exercise] ?? '').trim();
     const sets = rows.filter((x, kk) => kk > H.headerRow && String(x[M.date] ?? '').trim() === date && norm(x[M.day]) === norm(day) && norm(x[M.exercise]) === norm(ex))
       .map(x => `${typeLetter(setTypeOf(x[M.setType])) ? typeLetter(setTypeOf(x[M.setType])) + ' ' : ''}${String(x[M.actualReps] ?? '').trim() || '–'}×${String(x[M.actualWgt] ?? '').trim() || 0}`);
@@ -176,7 +176,7 @@ async function vrLoad() {
   });
   return items.sort((a, b) => (!!a.comment - !!b.comment) || b.date.localeCompare(a.date));
 }
-const vrDate = s => { const d = typeof toDay === 'function' ? toDay(s) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : s; };
+const vrDate = s => { const d = typeof toDay === 'function' ? toDay(s) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }) : s; };
 async function renderVideoReview() {
   setChrome({ menu: true });
   renderLoading('Reading the exercise videos…');
@@ -217,9 +217,70 @@ async function vrSave(k) {
   } finally { VR.busy = false; }
 }
 
+/* ----------------------------------- trainee: my videos ----------------------------------- */
+// The trainee's own clips, newest first, with the PT's comment. Delete sends the clip to their Drive
+// trash (restorable there for 30 days) and marks the sheet cell, so the video leaves both lists.
+const VID_DELETED = 'deleted by trainee';
+async function renderMyVideos() {
+  setChrome({ menu: true });
+  renderLoading('Reading your videos…');
+  try { VR.items = (await vrLoad()).sort((a, b) => b.date.localeCompare(a.date) || b.sheetRow - a.sheetRow); }
+  catch (e) { if (e instanceof AuthError) return renderSignin(e.message); $('#app').innerHTML = `<div class="panel"><h2>Couldn't read your videos</h2><p class="muted">${esc(e.message)}</p><button class="btn" data-act="my-videos">Try again</button></div>`; return; }
+  const n = VR.items.length, c = VR.items.filter(x => x.comment).length;
+  $('#app').innerHTML = `<div class="panel">
+    <button class="text-btn" data-act="back-to-log">← Back to logging</button>
+    <h2 style="margin-top:8px">My videos</h2>
+    <p class="muted small">${n ? `${n} video${n === 1 ? '' : 's'} · ${c} with a comment from your PT` : 'No videos yet. Add one with 🎥 Video on an exercise card.'}</p>
+    ${VR.items.map((x, k) => `<div class="vr-item">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><b>${esc(cap(x.exercise))}</b><span class="muted small">${esc(vrDate(x.date))}</span></div>
+      <div class="muted small">${esc(x.day)}${x.sets.length ? ` · ${esc(x.sets.join(', '))}` : ''}</div>
+      ${x.comment ? `<p class="note pt-vnote" dir="auto" style="margin:8px 0 0">💬 ${esc(x.comment)}</p>` : '<p class="muted small" style="margin:8px 0 0">Waiting for your PT to watch it</p>'}
+      <div style="display:flex;justify-content:space-between;margin-top:8px"><a class="text-btn" href="${esc(x.link)}" target="_blank" rel="noopener">▶ Watch</a><button class="text-btn danger" data-act="my-vid-del" data-k="${k}">Delete</button></div>
+    </div>`).join('')}
+  </div>`;
+}
+function confirmDeleteVideo(k) {
+  const x = VR.items[k]; if (!x) return;
+  openModal(`<h3>Delete this video?</h3>
+    <p>${esc(cap(x.exercise))}, ${esc(vrDate(x.date))}. It goes to your Google Drive trash (you can restore it there for 30 days), and your PT can no longer watch it.</p>
+    ${x.comment ? '<p class="small muted">Your PT\'s comment stays with that workout.</p>' : ''}
+    <button class="btn danger block" data-act="my-vid-del-yes" data-k="${k}">Delete video</button>
+    <button class="btn ghost block" data-act="close" style="margin-top:10px">Keep it</button>`);
+}
+async function deleteMyVideo(k) {
+  const x = VR.items[k]; if (!x || VR.busy) return;
+  VR.busy = true;
+  openModal(`<div class="center" style="padding:18px 0"><div class="spinner"></div><b>Deleting the video…</b></div>`, { locked: true });
+  try {
+    const H = state.model.history, M = H.map, cell = `${q(H.title)}!${colLetter(M.video)}${x.sheetRow}:${colLetter(M.video)}${x.sheetRow}`;
+    const [chk] = await state.ds.batchGet(state.sheet.id, [cell]);
+    if (String(chk?.[0]?.[0] ?? '').trim() !== x.link) { closeModal(); toast('Historical Data changed. Reloading…', 3000); return renderMyVideos(); }
+    const id = (x.link.match(/\/d\/([\w-]+)/) || x.link.match(/[?&]id=([\w-]+)/) || [])[1];
+    if (id && !DEMO) {
+      try { await gfetch(`${DRIVE_API}files/${id}?fields=id`, { method: 'PATCH', body: JSON.stringify({ trashed: true }) }); }
+      catch (e) {
+        if (e instanceof AuthError) throw e;
+        if (e.status !== 404) throw new Error(e.status === 403 || e.status === 401
+          ? "This video wasn't uploaded from this app, so it can only be deleted in Google Drive."
+          : e.message);                                  // 404: already gone from Drive, just clear it here
+      }
+    }
+    await state.ds.update(state.sheet.id, cell, [[VID_DELETED]], 'RAW');
+    closeModal(); toast('Video deleted. It\'s in your Google Drive trash for 30 days.', 3500);
+    refreshModelQuiet();
+    renderMyVideos();
+  } catch (e) {
+    openModal(`<div class="result err"><div class="r-icon" aria-hidden="true">!</div><h3>Not deleted</h3>
+      <p>${e instanceof AuthError ? 'Your Google sign-in expired. Sign in again and retry.' : esc(e.message)}</p>
+      <button class="btn block" data-act="close">OK</button></div>`, { locked: true });
+  } finally { VR.busy = false; }
+}
+
 document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-act]'); if (!t) return;
   switch (t.dataset.act) {
+    case 'my-vid-del': confirmDeleteVideo(Number(t.dataset.k)); break;
+    case 'my-vid-del-yes': deleteMyVideo(Number(t.dataset.k)); break;
     case 'vid-big-ok': { const p = VID.pending; VID.pending = null; closeModal(); if (p) uploadVideo(state.entries[p.i], p.f); break; }
     case 'vr-save': vrSave(Number(t.dataset.k)); break;
   }

@@ -219,7 +219,7 @@ def plan_file_roundtrip(E):
 def pt_targets(E):
     with E.page('?demo&pt') as pg:
         pg.click('[data-act=tab][data-tab=targets]'); pg.wait_for_selector('#tgBar')
-        nxt = pg.evaluate("TG.day"); i = pg.evaluate("TG.ex.findIndex(x => !isCardioCat(x.category))")
+        nxt = pg.evaluate("TG.day"); i = pg.evaluate("TG.ex.findIndex(x => !isCardioCat(x.category) && x.sets.length >= 3)")
         for j, (r, w) in enumerate([('12', '40'), ('10', '42.5'), ('8', '45')]):
             pg.fill(f'[data-tf=reps][data-i="{i}"][data-j="{j}"]', r); pg.fill(f'[data-tf=wgt][data-i="{i}"][data-j="{j}"]', w)
         pg.click('#tgBar [data-act=tg-save]'); pg.wait_for_selector('.result.ok'); pg.click('[data-act=close]')
@@ -385,6 +385,23 @@ def past_workouts_edit_and_delete(E):
         assert len(book(pg, 'Historical Data')) == n1 - cnt
 
 HX_SHOWN = 15
+
+@test
+def my_videos_view_and_delete(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        pg.click('#menuBtn'); assert pg.locator('[data-act=my-videos]').count() == 0; pg.click('.modal-x')    # off until the PT turns it on
+        pg.evaluate("state.model.videos = true; renderLogger()")
+        i = 1; attach_video(pg, i); pg.wait_for_function(f"state.entries[{i}].clip?.state === 'done'", timeout=10000)
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok'); pg.click('[data-act=close]')
+        pg.click('#menuBtn'); pg.click('[data-act=my-videos]'); pg.wait_for_selector('.vr-item')
+        assert 'Waiting for your PT' in pg.inner_text('.vr-item') and pg.locator('.vr-item').count() == 1; shot(pg, 'my_videos')
+        pg.click('[data-act=my-vid-del][data-k="0"]'); assert 'Drive trash' in pg.inner_text('#modal')
+        pg.click('[data-act=my-vid-del-yes]'); pg.wait_for_function("!VR.busy && !document.querySelector('.vr-item')", timeout=10000)
+        col = pg.evaluate("state.model.history.map.video")
+        assert any(len(r) > col and r[col] == 'deleted by trainee' for r in book(pg, 'Historical Data'))
+        assert pg.evaluate("vrLoad().then(x => x.length)") == 0                    # gone from the PT's list too
 
 def attach_video(pg, i, size=4096, name='clip.mp4'):
     with pg.expect_file_chooser() as fc:

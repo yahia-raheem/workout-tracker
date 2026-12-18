@@ -92,7 +92,8 @@ So the PT can check form. Off until the PT turns it on per trainee: Plan tab →
 - **Trainee**: **🎥 Video** on an exercise card opens the iPhone menu (take a video or pick one from Photos). It uploads straight away, with progress on the card, to a *Workout Log videos* folder in the trainee's own Google Drive, shared as **anyone with the link can view**. The upload resumes after a dropped signal; it needs a connection (videos aren't kept for later like offline saves). Clips over 300 MB get a warning first. Saving waits until the upload has finished. One video per exercise per workout; its link goes in a **Video** column of *Historical Data*, on that exercise's first row.
 - **Drive full**: the app checks free space first, and handles Google refusing for lack of space; the clip isn't attached and the workout still saves.
 - **PT**: ☰ → **Exercise videos** lists every video (uncommented first) with ▶ Watch and a comment box. The comment goes in a **PT Comment** column on the same row, and the trainee sees the latest one on that exercise's card ("💬 PT on your 12 Dec video: …") and in Past workouts.
-- **Nothing is deleted** by the app. Removing a video from a card only detaches it from that workout; the clip stays in Drive.
+- **My videos** (☰, for the trainee when videos are on): every video they've saved, newest first, with ▶ Watch and the PT's comment (or "Waiting for your PT"). **Delete** sends the clip to their Google Drive trash (restorable there for 30 days) and changes its Video cell to "deleted by trainee", so it drops out of My videos, the PT's list and Past workouts. The PT's comment stays. Only clips uploaded by the app can be deleted this way.
+- Otherwise the app never deletes anything. Removing a video from a card only detaches it from that workout; the clip stays in Drive.
 - Video and PT Comment are added to *Historical Data* the first time they're needed, in the next empty columns, like Set Type.
 
 ## Ask AI

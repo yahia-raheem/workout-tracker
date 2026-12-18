@@ -116,7 +116,7 @@ function renderWorkout() {
         <small class="hx-was">New</small>
       </div>`;
     }).join('');
-    const vr = g.rows.find(r => r.video);
+    const vr = g.rows.find(r => /^https?:\/\//i.test(r.video || ''));
     const vid = vr ? `<div class="hx-vid"><a class="text-btn" href="${esc(vr.video)}" target="_blank" rel="noopener">▶ Watch video</a>${vr.ptComment ? `<p class="small" dir="auto">💬 PT: ${esc(vr.ptComment)}</p>` : ''}</div>` : '';
     return `<div class="hx-ex"><div class="hx-ex-name">${esc(cap(g.ex))} <span class="muted small">${esc(g.cat)}</span></div>${vid}
       <div class="hx-set head"><span>${cardio ? 'Rnd' : 'Set'}</span><span>${cardio ? 'Min' : 'Reps'}</span><span>${cardio ? '' : 'Kg'}</span><span></span></div>
