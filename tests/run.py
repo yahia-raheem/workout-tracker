@@ -387,6 +387,51 @@ def past_workouts_edit_and_delete(E):
 HX_SHOWN = 15
 
 @test
+def video_unsaved_clip_cases(E):
+    with E.page('?demo') as pg:
+        pg.on('dialog', lambda d: d.accept())
+        pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
+        pg.evaluate("state.model.videos = true; window.__demoTrashed = []; renderLogger()")
+        i = 1; clip = lambda: pg.evaluate(f"state.entries[{i}].clip")
+        done = lambda: pg.wait_for_function(f"state.entries[{i}].clip?.state === 'done'", timeout=10000)
+        trashed = lambda: pg.evaluate("window.__demoTrashed")
+        # 1. cancel while uploading: nothing kept, nothing left behind
+        pg.evaluate("window.__demoUploadStepMs = 400"); attach_video(pg, i); pg.wait_for_selector(f'#vid-{i} [data-act=vid-cancel]')
+        pg.click(f'#vid-{i} [data-act=vid-cancel]'); pg.wait_for_timeout(2500)
+        assert clip() is None and trashed() == [], (clip(), trashed())
+        # 2. finished, switch day and back: still attached
+        pg.evaluate("window.__demoUploadStepMs = 60"); attach_video(pg, i); done(); id1 = clip()['fileId']
+        pg.click('[data-act=day][data-day="lower A"]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(200)
+        assert clip()['state'] == 'done' and clip()['fileId'] == id1
+        # 3. replace: the old clip goes to the trash once the new one is in
+        attach_video(pg, i, name='second.mp4'); pg.click('[data-act=vid-big-ok]'); done(); id2 = clip()['fileId']
+        assert id2 != id1 and trashed() == [id1], trashed()
+        # 4. remove before saving: asks, then trashes
+        pg.click(f'#vid-{i} [data-act=vid-remove]'); assert 'Drive trash' in pg.inner_text('#modal')
+        pg.click('[data-act=vid-remove-yes]'); pg.wait_for_timeout(200)
+        assert clip() is None and trashed() == [id1, id2], trashed()
+        # 5. discard the day's entries: its clip is trashed too
+        attach_video(pg, i); done(); id3 = clip()['fileId']
+        pg.click('[data-act=day][data-day="lower A"]'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_selector('[data-act=discard]')
+        pg.click('[data-act=discard]'); pg.wait_for_timeout(300)
+        assert clip() is None and id3 in trashed(), trashed()
+        # 6. switch day while it's uploading: it lands on the right card, and saving works
+        pg.evaluate("window.__demoUploadStepMs = 300"); attach_video(pg, i); pg.wait_for_selector(f'#vid-{i} .vid-bar')
+        pg.click('[data-act=day][data-day="lower A"]'); pg.wait_for_timeout(3000)
+        assert pg.evaluate("store.get(draftKey('upper A')).entries[1].clip.state") == 'done'
+        pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(200)
+        assert clip()['state'] == 'done'; link = clip()['link']
+        pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="0"]', '10'); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="0"]', '20')
+        n0 = len(book(pg, 'Historical Data'))
+        pg.click('#saveBtn'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok')
+        col = pg.evaluate("state.model.history.map.video"); assert book(pg, 'Historical Data')[n0][col] == link
+        # a failed replacement keeps the earlier clip
+        pg.click('[data-act=close]'); pg.evaluate("window.__demoUploadStepMs = 60"); pg.click('[data-act=day][data-day="lower A"]'); pg.wait_for_timeout(200)
+        attach_video(pg, i); done(); keep = clip()['fileId']
+        pg.evaluate("window.__demoUploadFail = true"); attach_video(pg, i, name='third.mp4'); pg.click('[data-act=vid-big-ok]'); pg.wait_for_timeout(500)
+        assert clip()['fileId'] == keep and 'still attached' in pg.inner_text('#toast')
+
+@test
 def my_videos_view_and_delete(E):
     with E.page('?demo') as pg:
         pg.wait_for_selector('.card'); pg.click('[data-act=day][data-day="upper A"]'); pg.wait_for_timeout(300)
