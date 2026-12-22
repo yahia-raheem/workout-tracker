@@ -3,14 +3,15 @@
    "Workout Log videos" folder in their own Google Drive, set to "anyone with the link can view",
    and the link is saved with the workout (Historical Data → Video, on that exercise's first row).
    The PT watches it from ☰ → Exercise videos and leaves a comment (→ PT Comment on the same row),
-   which the trainee sees on that exercise's card. Nothing is ever deleted by the app.
+   which the trainee sees on that exercise's card. Nothing is deleted unless someone asks: a clip that isn't
+   saved, or that's deleted, goes to the Drive trash (trashFile in index.html).
    Loaded only when a video button is used.
    ===================================================================================== */
 const DRIVE_API = 'https://www.googleapis.com/drive/v3/';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const VID_FOLDER = 'Workout Log videos';
 const VID_WARN_BYTES = 300 * 1048576;
-const VID = { xhr: new Map(), folderId: null };
+const VID = { xhr: new Map(), folderId: null };      // xhr: upload id (clip.up) → its request
 const mbOf = b => Math.max(1, Math.round(b / 1048576));
 
 /* ----------------------------------- picking ----------------------------------- */
@@ -46,48 +47,52 @@ function withCard(uid, day, fn) {
   const d = store.get(draftKey(day)), e = d?.entries?.find(x => x.uid === uid);
   if (!e) return false; fn(e); store.set(draftKey(day), d); return true;
 }
-function showPct(uid, day, pct) {
-  if (state.day !== day) return;
-  const e = state.entries.find(x => x.uid === uid);
-  if (e?.clip?.state === 'uploading' && pct !== e.clip.pct) { e.clip.pct = pct; refreshVideoBlock(e); }
+function showPct(u, pct) {
+  if (state.day !== u.day) return;
+  const e = state.entries.find(x => x.uid === u.uid);
+  if (e?.clip?.up === u.up && e.clip.state === 'uploading' && pct !== e.clip.pct) { e.clip.pct = pct; refreshVideoBlock(e); }
 }
-// A clip that never made it into a saved workout goes to the trainee's Drive trash (restorable for 30 days).
-async function trashClip(fileId) {
-  if (!fileId) return;
-  if (DEMO) { (window.__demoTrashed = window.__demoTrashed || []).push(fileId); return; }
-  try { await gfetch(`${DRIVE_API}files/${fileId}?fields=id`, { method: 'PATCH', body: JSON.stringify({ trashed: true }) }); } catch {}
-}
-async function uploadVideo(e, f) {
-  const uid = e.uid, day = state.day, exercise = e.exercise;
-  const prev = e.clip?.state === 'done' ? e.clip : null;            // the clip this one replaces, kept until the new one is in
-  VID_FILES.set(uid, f);
-  e.clip = { name: f.name, size: f.size, state: 'uploading', pct: 0, prev };
+// Each upload has its own id (up): one that was cancelled can't be mistaken for the clip picked after it.
+// 'file' = already in Drive, only sharing it failed: a retry just shares it.
+async function uploadVideo(e, f, file = null) {
+  const up = Math.random().toString(36).slice(2, 10), uid = e.uid, day = state.day, exercise = e.exercise;
+  const was = e.clip, prev = was?.state === 'done' ? was : null;      // the clip this one replaces, kept until the new one is in
+  if (was?.state === 'error' && was.fileId && !file) trashFile(was.fileId);
+  const base = { name: f?.name || was?.name, size: f?.size || was?.size };
+  if (f) VID_FILES.set(uid, f);
+  e.clip = { ...base, state: 'uploading', pct: file ? 99 : 0, prev, up, ...(file && { fileId: file.id, link: file.link }) };
   refreshVideoBlock(e); saveDraftNow();
-  const live = () => clipOf(uid, day)?.state === 'uploading';
+  const live = () => { const c = clipOf(uid, day); return c?.up === up && c.state === 'uploading'; };
+  const u = { uid, day, exercise, up, live };
   try {
-    const r = DEMO ? await demoUpload(uid, day, f, live) : await driveUpload({ uid, day, exercise }, f);
+    const r = DEMO ? await demoUpload(u, f, file) : await driveUpload(u, f, file);
+    const kept = live() && withCard(uid, day, x => { x.clip = { ...base, state: 'done', pct: 100, fileId: r.id, link: r.link }; });
+    if (!kept) { trashFile(r.id); return; }                           // its card was removed, discarded or cancelled meanwhile
     VID_FILES.delete(uid);
-    const kept = live() && withCard(uid, day, x => { x.clip = { name: f.name, size: f.size, state: 'done', pct: 100, fileId: r.id, link: r.link }; });
-    if (!kept) return trashClip(r.id);                               // its card was removed, discarded or cancelled meanwhile
-    if (prev?.fileId) trashClip(prev.fileId);
+    if (prev?.fileId) trashFile(prev.fileId);
     if (state.day === day) toast(`${cap(exercise)} video uploaded`);
   } catch (err) {
-    if (err.cancelled || !live()) return;
+    if (err.cancelled || !live()) { trashFile(err.file?.id); return; }
     if (err.full != null || prev) {                                  // back to how the card was before
-      VID_FILES.delete(uid);
+      VID_FILES.delete(uid); trashFile(err.file?.id);
       withCard(uid, day, x => { x.clip = prev; });
       if (err.full != null) return driveFullModal(err.full, f.size);
       return toast(`The new video didn't upload (${err.message}). Your earlier video is still attached.`, 4500);
     }
-    withCard(uid, day, x => Object.assign(x.clip, { state: 'error', err: err instanceof AuthError ? 'Your Google sign-in expired. Sign in again (☰ → Sign out, then in) and tap Retry.' : (err.message || 'The upload stopped.') + ' Tap Retry.' }));
+    withCard(uid, day, x => Object.assign(x.clip, { state: 'error', fileId: err.file?.id, link: err.file?.link,
+      err: err instanceof AuthError ? 'Your Google sign-in expired. Sign in again (☰ → Sign out, then in) and tap Retry.'
+        : `${err.file ? 'It uploaded, but couldn\'t be shared with your PT: ' : ''}${err.message || 'The upload stopped.'} Tap Retry.` }));
   }
 }
-function retryVideo(i) { const e = state.entries[i], f = e && VID_FILES.get(e.uid); if (f) uploadVideo(e, f); else pickVideo(i); }
+function retryVideo(i) {
+  const e = state.entries[i], f = e && VID_FILES.get(e.uid), c = e?.clip;
+  if (c?.fileId) uploadVideo(e, f, { id: c.fileId, link: c.link }); else if (f) uploadVideo(e, f); else pickVideo(i);
+}
 function cancelVideo(i) {
-  const e = state.entries[i]; if (!e) return;
-  const prev = e.clip?.prev || null;
-  VID_FILES.delete(e.uid); e.clip = prev;                            // set first, so the aborted upload sees it was cancelled
-  VID.xhr.get(e.uid)?.abort(); VID.xhr.delete(e.uid);
+  const e = state.entries[i]; if (!e?.clip) return;
+  const { up, prev } = e.clip;
+  VID_FILES.delete(e.uid); e.clip = prev || null;                    // set first, so the aborted upload sees it was cancelled
+  VID.xhr.get(up)?.abort();
   refreshVideoBlock(e); saveDraftNow();
 }
 function removeVideo(i, sure) {
@@ -100,15 +105,7 @@ function removeVideo(i, sure) {
   }
   const fileId = e.clip.fileId;
   VID_FILES.delete(e.uid); e.clip = null; refreshVideoBlock(e); saveDraftNow();
-  if (fileId) { trashClip(fileId); toast('Video removed. It\'s in your Google Drive trash for 30 days.', 3500); }
-}
-// Discarding a day's unsaved entries: stop its uploads and trash its clips (none of them reached the sheet).
-function discardClips(entries) {
-  entries.forEach(e => {
-    if (!e.clip) return;
-    if (e.clip.state === 'uploading') { VID_FILES.delete(e.uid); VID.xhr.get(e.uid)?.abort(); VID.xhr.delete(e.uid); }
-    trashClip(e.clip.fileId); trashClip(e.clip.prev?.fileId);
-  });
+  if (fileId) trashFile(fileId).then(r => toast(`Video removed. ${trashText(r)}`, 4500));
 }
 function driveFullModal(free, size) {
   openModal(`<div class="result err"><div class="r-icon" aria-hidden="true">!</div><h3>Your Google Drive is full</h3>
@@ -118,13 +115,31 @@ function driveFullModal(free, size) {
 }
 
 // Drive: check space → find or make the folder → resumable upload (resumes after a dropped signal) → share by link.
-async function driveUpload(e, f) {          // e: { uid, day, exercise }
+// u: { uid, day, exercise, up, live }. If it's cancelled between two steps it stops there.
+async function driveUpload(u, f, file = null) {
+  const alive = () => { if (u.live && !u.live()) throw Object.assign(new Error('Cancelled'), { cancelled: true }); };
+  if (!file) file = await sendToDrive(u, f, alive);
+  try { await shareFile(file.id, alive); }
+  catch (err) { throw Object.assign(err, { file }); }                 // it's in Drive: keep it for the retry, or trash it
+  return file;
+}
+// Anyone with the link can view. A passing hiccup is tried again; a refusal isn't.
+async function shareFile(id, alive) {
+  for (let n = 1; ; n++) {
+    alive();
+    try { return await gfetch(`${DRIVE_API}files/${id}/permissions`, { method: 'POST', body: JSON.stringify({ type: 'anyone', role: 'reader' }) }); }
+    catch (err) { if (err instanceof AuthError || (err.status >= 400 && err.status < 500 && err.status !== 429) || n >= 3) throw err; await waitOnline(); await sleep(1200 * n); }
+  }
+}
+async function sendToDrive(e, f, alive) {
   try {
     const quota = await gfetch(`${DRIVE_API}about?fields=storageQuota`);
     const lim = Number(quota.storageQuota?.limit), used = Number(quota.storageQuota?.usage);
     if (lim > 0 && lim - used < f.size) throw Object.assign(new Error('Drive full'), { full: Math.max(0, lim - used) });
   } catch (err) { if (err.full != null || err instanceof AuthError) throw err; }   // no quota info: let the upload decide
+  alive();
   const folder = await videoFolder();
+  alive();
   const d = new Date(), date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const ext = (f.name.match(/\.[a-z0-9]{2,4}$/i) || ['.mp4'])[0].toLowerCase();
   const name = `${date} ${e.day} – ${e.exercise}${ext}`.replace(/[\\/]/g, '-');
@@ -138,33 +153,34 @@ async function driveUpload(e, f) {          // e: { uid, day, exercise }
   if (!init.ok) throw await driveError(init);
   const session = init.headers.get('Location');
   if (!session) throw new Error('Google Drive didn\'t start the upload.');
+  alive();
   let from = 0, tries = 0, file = null;
   while (!file) {
     try { file = await putChunk(e, session, f, from); }
     catch (err) {
       if (err.full != null || err instanceof AuthError || err.cancelled || ++tries > 6) throw err;
-      await waitOnline(); await sleep(1500 * tries);
+      await waitOnline(); await sleep(1500 * tries); alive();
       from = await uploadedSoFar(session, f.size);                     // ask Drive how much arrived, continue from there
+      alive();
       if (from === f.size) file = await finishedFile(session, f.size);
     }
   }
-  await gfetch(`${DRIVE_API}files/${file.id}/permissions`, { method: 'POST', body: JSON.stringify({ type: 'anyone', role: 'reader' }) });
   return { id: file.id, link: file.webViewLink || `https://drive.google.com/file/d/${file.id}/view` };
 }
 function putChunk(e, session, f, from) {
   return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest(); VID.xhr.set(e.uid, x);
+    const x = new XMLHttpRequest(); VID.xhr.set(e.up, x);
     x.open('PUT', session);
     if (from > 0) x.setRequestHeader('Content-Range', `bytes ${from}-${f.size - 1}/${f.size}`);
-    x.upload.onprogress = ev => { if (ev.lengthComputable) showPct(e.uid, e.day, Math.min(99, Math.floor((from + ev.loaded) / f.size * 100))); };
+    x.upload.onprogress = ev => { if (ev.lengthComputable) showPct(e, Math.min(99, Math.floor((from + ev.loaded) / f.size * 100))); };
     x.onload = () => {
-      VID.xhr.delete(e.uid);
+      VID.xhr.delete(e.up);
       if (x.status === 200 || x.status === 201) { try { resolve(JSON.parse(x.responseText)); } catch { reject(new Error('Unexpected answer from Google Drive.')); } }
       else if (x.status === 401) { state.token = null; reject(new AuthError('Your Google session expired.')); }
       else { let body = {}; try { body = JSON.parse(x.responseText); } catch {} reject(driveErrorOf(x.status, body)); }
     };
-    x.onerror = () => { VID.xhr.delete(e.uid); reject(new Error('The connection dropped.')); };
-    x.onabort = () => { VID.xhr.delete(e.uid); reject(Object.assign(new Error('Cancelled'), { cancelled: true })); };
+    x.onerror = () => { VID.xhr.delete(e.up); reject(new Error('The connection dropped.')); };
+    x.onabort = () => { VID.xhr.delete(e.up); reject(Object.assign(new Error('Cancelled'), { cancelled: true })); };
     x.send(from > 0 ? f.slice(from) : f);
   });
 }
@@ -194,11 +210,11 @@ async function videoFolder() {
   return VID.folderId;
 }
 // Demo: a pretend upload with progress, no Drive involved.
-async function demoUpload(uid, day, f, live) {
+async function demoUpload(u, f) {
   if (window.__demoDriveFree != null && window.__demoDriveFree < f.size) throw Object.assign(new Error('Drive full'), { full: window.__demoDriveFree });
   if (window.__demoUploadFail) throw new Error('The connection dropped.');
   const step = window.__demoUploadStepMs || 120;
-  for (let p = 10; p < 100; p += 15) { await sleep(step); if (!live()) throw Object.assign(new Error('Cancelled'), { cancelled: true }); showPct(uid, day, p); }
+  for (let p = 10; p < 100; p += 15) { await sleep(step); if (!u.live()) throw Object.assign(new Error('Cancelled'), { cancelled: true }); showPct(u, p); }
   const id = 'demo' + Math.random().toString(36).slice(2, 8);
   return { id, link: `https://drive.google.com/file/d/${id}/view` };
 }
@@ -210,6 +226,7 @@ async function vrLoad() {
   const raw = (state.ds.batchGetRaw || state.ds.batchGet).bind(state.ds);
   const rows = rawAsText((await raw(state.sheet.id, [`${q(H.title)}!A1:Z`]))[0] || []);
   const items = [];
+  syncHistCols(rows);
   if (!('video' in M)) return items;
   rows.forEach((r, k) => {
     if (k <= H.headerRow) return;
@@ -292,7 +309,7 @@ function confirmDeleteVideo(k) {
     <button class="btn danger block" data-act="my-vid-del-yes" data-k="${k}">Delete video</button>
     <button class="btn ghost block" data-act="close" style="margin-top:10px">Keep it</button>`);
 }
-async function deleteMyVideo(k) {
+async function deleteMyVideo(k, force = false) {
   const x = VR.items[k]; if (!x || VR.busy) return;
   VR.busy = true;
   openModal(`<div class="center" style="padding:18px 0"><div class="spinner"></div><b>Deleting the video…</b></div>`, { locked: true });
@@ -300,19 +317,20 @@ async function deleteMyVideo(k) {
     const H = state.model.history, M = H.map, cell = `${q(H.title)}!${colLetter(M.video)}${x.sheetRow}:${colLetter(M.video)}${x.sheetRow}`;
     const [chk] = await state.ds.batchGet(state.sheet.id, [cell]);
     if (String(chk?.[0]?.[0] ?? '').trim() !== x.link) { closeModal(); toast('Historical Data changed. Reloading…', 3000); return renderMyVideos(); }
-    const id = (x.link.match(/\/d\/([\w-]+)/) || x.link.match(/[?&]id=([\w-]+)/) || [])[1];
-    if (id && !DEMO) {
-      try { await gfetch(`${DRIVE_API}files/${id}?fields=id`, { method: 'PATCH', body: JSON.stringify({ trashed: true }) }); }
-      catch (e) {
-        if (e instanceof AuthError) throw e;
-        if (e.status !== 404) throw new Error(e.status === 403 || e.status === 401
-          ? "This video wasn't uploaded from this app, so it can only be deleted in Google Drive."
-          : e.message);                                  // 404: already gone from Drive, just clear it here
+    if (!force) {
+      const r = await trashFile(driveIdOf(x.link));
+      if (r === 'later') { store.set('wl:trash', store.get('wl:trash', []).filter(z => z !== driveIdOf(x.link))); if (!tokenValid()) throw new AuthError('expired'); throw new Error('Google Drive didn\'t answer. Check your connection and try again.'); }
+      if (r === 'foreign') {
+        return openModal(`<h3>The app can't delete this one</h3>
+          <p>Either it's already gone from Google Drive, or it was uploaded from another Google account. If the link below still opens, anyone who has it can still watch the video, and only the account that uploaded it can delete it, in Google Drive.</p>
+          <a class="btn ghost block" href="${esc(x.link)}" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">Check the link</a>
+          <button class="btn danger block" data-act="my-vid-del-force" data-k="${k}" style="margin-top:10px">Remove it from the app only</button>
+          <button class="btn ghost block" data-act="close" style="margin-top:10px">Keep it</button>`);
       }
     }
     await state.ds.update(state.sheet.id, cell, [[VID_DELETED]], 'RAW');
     if ('ptComment' in M && x.comment) await state.ds.update(state.sheet.id, `${q(H.title)}!${colLetter(M.ptComment)}${x.sheetRow}:${colLetter(M.ptComment)}${x.sheetRow}`, [['']], 'RAW');   // its comment goes with it
-    closeModal(); toast('Video deleted. It\'s in your Google Drive trash for 30 days.', 3500);
+    closeModal(); toast(force ? 'Removed from the app' : 'Video deleted. It\'s in your Google Drive trash for 30 days.', 3500);
     refreshModelQuiet();
     renderMyVideos();
   } catch (e) {
@@ -326,6 +344,7 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-act]'); if (!t) return;
   switch (t.dataset.act) {
     case 'my-vid-del': confirmDeleteVideo(Number(t.dataset.k)); break;
+    case 'my-vid-del-force': deleteMyVideo(Number(t.dataset.k), true); break;
     case 'my-vid-del-yes': deleteMyVideo(Number(t.dataset.k)); break;
     case 'vid-big-ok': { const p = VID.pending; VID.pending = null; closeModal(); if (p) uploadVideo(state.entries[p.i], p.f); break; }
     case 'vid-remove-yes': closeModal(); removeVideo(Number(t.dataset.i), true); break;

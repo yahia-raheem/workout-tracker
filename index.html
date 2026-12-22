@@ -596,6 +596,10 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const q = title => `'${title.replace(/'/g, "''")}'`;
 const colLetter = i => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+// Free text for a USER_ENTERED write: the leading ' tells Sheets to keep it as typed ("8-10" isn't a date, "=…" isn't
+// a formula). Sheets doesn't show it, and it isn't there when the cell is read back.
+const TEXT_COLS = ['notes', 'ptComment'];
+const asText = v => { const t = String(v ?? '').trim(); return t && "'" + t; };
 const num = v => { const t = String(v ?? '').trim(); if (t === '') return ''; const n = Number(t.replace(',', '.')); return Number.isFinite(n) ? n : t; };
 const isFilled = s => String(s.reps).trim() !== '' || String(s.wgt).trim() !== '';
 /* kg / lb, chosen per exercise card and remembered on this phone. View only: what's typed is in
@@ -608,6 +612,16 @@ const unitFor = ex => { const e = (state.entries || []).find(x => norm(x.exercis
 function kgTo(v, unit) { const t = String(v ?? '').trim(); if (t === '' || unit !== 'lb') return t; const n = Number(t.replace(',', '.')); return Number.isFinite(n) ? String(+(n / KG_PER_LB).toFixed(1)) : t; }
 // what was typed in the card's unit → kg for the sheet
 function toKg(v, unit) { const n = num(v); return unit === 'lb' && typeof n === 'number' ? +(n * KG_PER_LB).toFixed(2) : n; }
+// Showing a kg value in lb rounds it, so the original kg is remembered (s.src) and saved as it was, unless
+// the number is changed. Typing last time's (or the target's) lb number means that same weight too.
+function setWgt(s, kg, unit) { s.wgt = kgTo(kg, unit); s.src = unit === 'lb' && typeof num(kg) === 'number' ? { t: s.wgt, kg: num(kg) } : undefined; }
+function setKg(e, j) {
+  const s = e.sets[j], u = unitOf(e), t = str(s.wgt);
+  if (u !== 'lb' || t === '') return num(s.wgt);
+  if (s.src?.t === t) return s.src.kg;
+  const same = [targetFor(e)?.sets[j]?.wgt, prevOf(e, j)?.wgt].find(k => str(k) !== '' && num(kgTo(k, 'lb')) === num(t));
+  return same !== undefined ? num(same) : toKg(t, 'lb');
+}
 const pad = n => String(n).padStart(2, '0');
 const toSheetDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;   // date only, no time
 const toLocalInput = toSheetDate;
@@ -616,9 +630,12 @@ const fmtRest = r => { const n = Number(r); if (!Number.isFinite(n) || String(r)
 
 const store = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },   // false: storage full or blocked
   del(k) { try { localStorage.removeItem(k); } catch {} },
 };
+// For what must not be lost (drafts, workouts waiting to send): if storage is full, the offline copy of the
+// sheet (by far the biggest item, and re-made on the next open) makes room.
+function storeKeep(k, v) { if (store.set(k, v)) return true; store.del('wl:cache'); return store.set(k, v); }
 const draftKey = day => `wl:draft:${state.sheet?.id}:${day}`;
 
 function toast(msg, ms = 2600) {
@@ -668,7 +685,7 @@ const fileSlug = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-
 async function ensureToken() { if (!DEMO && !tokenValid()) await requestToken(); }
 
 // The app's own scripts are versioned (tools/stamp.py) so the service worker can keep them safely.
-const APP_VERSION = '711f387dcc';
+const APP_VERSION = 'bc926d0681';
 // Lazy scripts depend on progress.js / rest.js, which load at the end of the page: when they come
 // from the cache they can arrive first, so they wait until the page has finished loading.
 const pageReady = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r, { once: true }) : r());
@@ -781,8 +798,8 @@ function CachedSource(c) {
 
 /* ============================ saving offline ============================ */
 // A save that can't reach Google is kept on this phone (the "outbox") and sent later: when the
-// phone is back online, when the app opens, or from the banner. Sending checks the tab's last rows
-// first, so a save that did get through on a weak signal isn't written twice.
+// phone is back online, when the app opens, or from the banner. Sending checks the rows
+// where the earlier attempt was writing, so a save that did get through on a weak signal isn't written twice.
 const OB_KEY = () => `wl:outbox:${state.sheet?.id}`;
 const outbox = () => store.get(OB_KEY(), []);
 // fetch() rejects with a TypeError when the request can't go out at all (no signal, dropped connection)
@@ -810,20 +827,23 @@ function goOnline() {
 async function flushOutbox({ interactive = false } = {}) {
   if (obFlushing || !state.sheet || DEMO && state.offline) return;
   if (!navigator.onLine) return refreshOutboxBanner();
+  let reread = false;            // after opening offline: re-read the sheet once everything is sent, not at the same time
   if (needsSignIn() && !DEMO) {
     if (!interactive) return refreshOutboxBanner();
     if (!state.tokenClient) { toast('Connecting to Google… tap again in a moment'); initGoogle().catch(() => {}).finally(refreshOutboxBanner); return; }
     try { await requestToken(); } catch (e) { toast(e.message, 4000); return refreshOutboxBanner(); }
-    const wasOffline = state.offline; goOnline();
-    if (wasOffline) refreshModelQuiet();
+    reread = state.offline; goOnline(); flushTrash();
   }
-  if (!outbox().length) return refreshOutboxBanner();
+  if (!outbox().length) { if (reread) refreshModelQuiet(); return refreshOutboxBanner(); }
   obFlushing = true; refreshOutboxBanner();
   let sent = 0;
   try {
     for (let items = outbox(); items.length; items = outbox()) {
       const it = items[0];
-      await writeRows(it.rows, { checkDuplicate: true });
+      // 'start' is where an earlier attempt was writing; without one there's nothing to have been written twice.
+      // (Items queued by an older version have no 'start' key: the tab's last rows are checked.)
+      const from = 'start' in it ? it.start : 'tail';
+      await writeRows(it.rows, { checkFrom: from, onStart: n => { const all = outbox(); if (all[0]) { all[0].start = n; storeKeep(OB_KEY(), all); } } });
       store.set(OB_KEY(), outbox().slice(1)); sent++;
       if (it.usedTargets) markTargetsUsed(it.day, it.when).catch(() => {});
     }
@@ -836,6 +856,7 @@ async function flushOutbox({ interactive = false } = {}) {
     if (typeof INS !== 'undefined') INS.data = null;
     state.model.rawData = null;
   }
+  if (reread) refreshModelQuiet();
   refreshOutboxBanner();
 }
 // Back online after opening offline: re-read the sheet (the queued workouts are already in the model).
@@ -1047,7 +1068,8 @@ function parseWorkbook(meta, raw, tabs) {
 function addHistory(m, r) {
   r.type = r.type || '';
   m.historyRows.push(r);
-  m.prev.set(`${norm(r.exercise)}|${r.set}`, r);   // later rows overwrite → "most recent"
+  const pk = `${norm(r.exercise)}|${r.set}`, was = m.prev.get(pk);
+  if (!was || String(r.date) >= String(was.date)) m.prev.set(pk, r);   // the most recent by date
   // the exercise's most recent session, set by set (a set added later to an older workout doesn't replace it)
   const k = norm(r.exercise), sk = `${r.date}|${norm(r.day)}`, cur = m.lastSess.get(k);
   if (!cur || (cur.key !== sk && String(r.date) >= String(cur.date))) m.lastSess.set(k, { key: sk, date: r.date, rows: [r] });
@@ -1154,8 +1176,37 @@ function videoBlockHTML(e, i) {
     <div class="vid-bar"><i style="width:${v.pct || 0}%"></i></div><small class="muted">Keep the app open until it finishes.</small></div>`;
   if (v.state === 'done') return `<div class="vid-box"><div class="row-sb"><span>🎥 Video uploaded${mb}</span><button class="text-btn danger" data-act="vid-remove" data-i="${i}">Remove</button></div>
     <small class="muted">Saved with this workout. Anyone with the link can watch it.</small></div>`;
-  return `<div class="vid-box err"><div class="row-sb"><span>🎥 Upload didn't finish</span><span>${VID_FILES.has(e.uid) ? `<button class="text-btn" data-act="vid-retry" data-i="${i}">Retry</button> ` : ''}<button class="text-btn danger" data-act="vid-remove" data-i="${i}">Remove</button></span></div>
+  return `<div class="vid-box err"><div class="row-sb"><span>🎥 Upload didn't finish</span><span>${VID_FILES.has(e.uid) || v.fileId ? `<button class="text-btn" data-act="vid-retry" data-i="${i}">Retry</button> ` : ''}<button class="text-btn danger" data-act="vid-remove" data-i="${i}">Remove</button></span></div>
     <small class="muted">${esc(v.err || 'Pick the clip again to retry.')}</small></div>`;
+}
+const clipSaves = e => e.clip?.state === 'done' && e.sets.some(isFilled);
+const hasClip = e => !!(e.clip && (e.clip.fileId || e.clip.state === 'uploading' || e.clip.prev));
+const driveIdOf = link => (String(link).match(/\/d\/([\w-]+)/) || String(link).match(/[?&]id=([\w-]+)/) || [])[1] || null;
+// Send a clip to the Drive trash (restorable for 30 days) → 'ok'; 'foreign' if this Google account's app can't
+// reach it (another account uploaded it, or it's already gone); 'later' if it couldn't be asked now (no signal,
+// sign-in expired): it's remembered and sent to the trash the next time the sheet is opened.
+async function trashFile(id) {
+  if (!id) return null;
+  if (DEMO) { if (window.__demoTrashResult) return window.__demoTrashResult; (window.__demoTrashed = window.__demoTrashed || []).push(id); return 'ok'; }
+  try { await gfetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=id`, { method: 'PATCH', body: JSON.stringify({ trashed: true }) }); return 'ok'; }
+  catch (e) {
+    if (e.status === 404 || e.status === 403) return 'foreign';
+    store.set('wl:trash', [...new Set([...store.get('wl:trash', []), id])]); return 'later';
+  }
+}
+async function flushTrash() {
+  const ids = store.get('wl:trash', []); if (!ids.length || DEMO || !tokenValid() || !navigator.onLine) return;
+  store.del('wl:trash'); for (const id of ids) await trashFile(id);       // one that fails again goes back on the list
+}
+const trashText = r => r === 'later' ? 'It goes to your Google Drive trash the next time you open the app signed in.'
+  : r === 'foreign' ? 'This Google account can\'t delete the file. If the link still opens, delete it in Google Drive.' : 'It\'s in your Google Drive trash for 30 days.';
+// Clips that won't be saved with a workout (discarded, swapped, removed…): stop their uploads and trash them.
+// Works on the clips as they are now, so the caller can clear its entries right after.
+function discardClips(entries) {
+  return Promise.all(entries.filter(e => e.clip).map(({ uid, clip }) => {
+    if (clip.state === 'uploading') { VID_FILES.delete(uid); if (typeof VID !== 'undefined') { const x = VID.xhr.get(clip.up); setTimeout(() => x?.abort()); } }
+    return Promise.all([trashFile(clip.fileId), trashFile(clip.prev?.fileId)]);
+  }));
 }
 const VID_FILES = new Map();          // entry uid → the picked File (memory only, so a retry can resend it)
 function refreshVideoBlock(e) { const i = state.entries.indexOf(e); const el = i >= 0 && document.getElementById(`vid-${i}`); if (el) el.innerHTML = videoBlockHTML(e, i); }
@@ -1239,7 +1290,7 @@ async function fetchModel(id, src = state.ds) {
     batchGetRaw: async (i, r) => { const v = await src.batchGetRaw(i, r); r.forEach((x, k) => rec.raw[x] = v[k]); return v; },
   } : src;
   const out = await readModel(id, ds);
-  if (rec) store.set('wl:cache', { id, at: Date.now(), meta: rec.meta, get: rec.get, raw: rec.raw });
+  if (rec && state.sheet?.id === id) store.set('wl:cache', { id, at: Date.now(), meta: rec.meta, get: rec.get, raw: rec.raw });
   return out;
 }
 async function readModel(id, ds) {
@@ -1433,7 +1484,7 @@ async function loadSheet(id, name) {
     state.model = model; state.checks = checks;
     if (!DEMO) store.set('wl:lastSheet', { id, name: meta.title });
     renderValidation();
-    flushOutbox();
+    flushOutbox(); flushTrash();
     prefetchLazy();
   } catch (e) {
     if (e instanceof AuthError) return renderSignin(e.message);
@@ -1450,15 +1501,19 @@ function suggestDay() {
   if (drafts.length) return { day: drafts[0].day, why: 'draft' };
   return nextPlanDay(m);
 }
-// The day after the last one saved under the current plan (used for logging and for PT targets).
+// The day after the latest workout under the current plan (used for logging and for PT targets).
 function nextPlanDay(m = state.model) {
   const pn = norm(m.planName);
   const idxOf = d => m.days.findIndex(x => norm(x) === norm(d));
-  for (let i = m.historyRows.length - 1; i >= 0; i--) {
-    const r = m.historyRows[i];
-    if (idxOf(r.day) < 0 || (pn && r.plan && norm(r.plan) !== pn) || r.type === 'warm-up') continue;   // warm-ups alone aren't a session
-    return { day: m.days[(idxOf(r.day) + 1) % m.days.length], why: 'next', after: m.days[idxOf(r.day)], date: r.date };
+  // By date, not by row: a set added to an older workout (or one saved with an earlier date) goes at the end of
+  // the tab. Same date → the later row. A date still to come is a typo, so it doesn't count.
+  const tmr = toSheetDate(new Date(Date.now() + 864e5)), dateOf = r => { const d = String(r.date); return /^\d{4}-\d\d-\d\d/.test(d) && d <= tmr ? d : ''; };
+  let r = null;
+  for (const x of m.historyRows) {
+    if (idxOf(x.day) < 0 || (pn && x.plan && norm(x.plan) !== pn) || x.type === 'warm-up') continue;   // warm-ups alone aren't a session
+    if (!r || dateOf(x) >= dateOf(r)) r = x;
   }
+  if (r) return { day: m.days[(idxOf(r.day) + 1) % m.days.length], why: 'next', after: m.days[idxOf(r.day)], date: r.date };
   return { day: m.days[0], why: 'first' };
 }
 function dayNoteHTML() {
@@ -1498,6 +1553,7 @@ function showSwap(i) {
     <div class="field"><label for="swEx">Exercise</label><select id="swEx"></select></div>
     <p class="muted small">Sets and target reps stay (${e.sets.length} × ${esc(e.targetReps || '—')}). It's saved as the new exercise, with “instead of ${esc(from)}” in Notes.</p>
     ${n ? `<p class="small" style="color:var(--warn)">Your ${n} logged set${n > 1 ? 's' : ''} of ${esc(e.exercise)} will be cleared.</p>` : ''}
+    ${hasClip(e) ? `<p class="small" style="color:var(--warn)">Your video of ${esc(e.exercise)} goes to your Google Drive trash.</p>` : ''}
     <div class="row"><button class="btn" data-act="swap-ok" data-i="${i}">Swap</button><button class="btn ghost" data-act="close">Cancel</button></div>`);
   const taken = new Set(state.entries.map(x => norm(x.exercise)));
   const fill = () => { const c = norm($('#swCat').value); $('#swEx').innerHTML = m.library.map((it, k) => ({ it, k })).filter(x => norm(x.it.category) === c && !taken.has(norm(x.it.exercise))).sort((a, b) => a.it.exercise.localeCompare(b.it.exercise)).map(x => `<option value="${x.k}">${esc(x.it.exercise)}</option>`).join('') || '<option value="">No other exercises here</option>'; };
@@ -1507,6 +1563,7 @@ function doSwap(i) {
   const e = state.entries[i], it = state.model.library[Number($('#swEx')?.value)];
   if (!e || !it) return toast('Pick an exercise');
   const orig = e.swappedFrom || { exercise: e.exercise, category: e.category, video: e.video, notes: e.notes };
+  discardClips([e]);
   Object.assign(e, { exercise: it.exercise, category: it.category, video: it.video || libVideo(it.exercise), clip: null, notes: '', unit: undefined, swappedFrom: orig, sets: blankSets(e.sets.length) });
   closeModal(); rerenderCard(i); saveDraft();
   toast(`Swapped for ${it.exercise}`);
@@ -1524,7 +1581,9 @@ function saveDraftNow() {
   clearTimeout(draftTimer);
   if (!state.day) return;
   const any = state.entries.some(e => e.adhoc || e.swappedFrom || e.clip || e.sets.some(s => isFilled(s) || s.note));
-  if (any) store.set(draftKey(state.day), { entries: state.entries, at: Date.now() }); else store.del(draftKey(state.day));
+  if (any) {
+    if (!storeKeep(draftKey(state.day), { entries: state.entries, at: Date.now() }) && !state.fullWarned) { state.fullWarned = true; toast('This phone\'s browser storage is full. Your entries aren\'t backed up, so keep the app open until you save.', 6000); }
+  } else store.del(draftKey(state.day));
   document.querySelectorAll('.day').forEach(b => b.classList.toggle('draft', !!store.get(draftKey(b.dataset.day))));
 }
 
@@ -1532,15 +1591,15 @@ function collectRows(when) {
   const rows = [];
   for (const e of state.entries) e.sets.forEach((s, j) => {
     if (!isFilled(s)) return;
-    const firstOfEx = !rows.some(r => r.exercise === e.exercise && r.day === state.day);
+    const firstOfEx = !e.sets.slice(0, j).some(isFilled);      // the card's clip goes on its first logged set
     const p = prevOf(e, j);
-    const wgt = toKg(s.wgt, unitOf(e));
+    const wgt = setKg(e, j);
     const ts = targetFor(e)?.sets[j], pt = tgtFilled(ts);      // the PT's target for this set, when there is one
     rows.push({ date: when, day: state.day, category: e.category, exercise: e.exercise, set: j + 1,
       targetReps: pt && str(ts.reps) ? num(ts.reps) : num(e.targetReps), actualReps: num(s.reps),
       targetWgt: isCardio(e) ? '' : pt && str(ts.wgt) ? num(ts.wgt) : p && String(p.wgt).trim() !== '' ? num(p.wgt) : wgt,   // otherwise last session's weight for this set
       actualWgt: wgt, notes: [(s.note || '').trim(), pt ? 'PT target' : '', e.swappedFrom ? `instead of ${e.swappedFrom.exercise}` : ''].filter(Boolean).join(' · '), plan: state.model.planName,
-      setType: isCardio(e) ? '' : s.type || '', video: firstOfEx && e.clip?.state === 'done' ? e.clip.link : '' });
+      setType: isCardio(e) ? '' : s.type || '', video: firstOfEx && clipSaves(e) ? e.clip.link : '' });
   });
   return rows;
 }
@@ -1563,9 +1622,16 @@ async function ensureHistCol(key, tab) {
   await state.ds.update(id, `${q(tab.title)}!${colLetter(c)}${H.headerRow + 1}`, [[spec.names[key]]]);
   H.map[key] = c;
 }
+// The other person's app may have added one of these columns since this one read the sheet.
+function syncHistCols(rows) {
+  const H = state.model.history, head = rows[H.headerRow] || [];
+  for (const k of ['setType', 'video', 'ptComment']) { const c = head.findIndex(x => SCHEMA.history.cols[k].test(norm(x))); if (c >= 0) H.map[k] = c; }
+}
 const ensureSetTypeCol = (id, tab) => ensureHistCol('setType', tab);
 
-async function writeRows(objs, { checkDuplicate = false } = {}) {
+// checkFrom: this may be a second attempt, and the first was writing at that row (1-based; 'tail' = the last rows).
+// If these rows are already there, nothing is written. onStart reports the row just before writing.
+async function writeRows(objs, { checkFrom = null, onStart } = {}) {
   const H = state.model.history, id = state.sheet.id;
   // Re-read the tab right before writing so we append after the true last row.
   const meta = await state.ds.meta(id);
@@ -1574,20 +1640,23 @@ async function writeRows(objs, { checkDuplicate = false } = {}) {
   const cols = Object.values(H.map), minCol = Math.min(...cols), maxCol = Math.max(...cols);
   const [fresh] = await state.ds.batchGet(id, [`${q(tab.title)}!A1:${colLetter(maxCol)}`]);
   const lastUsed = Math.max(fresh.length, H.headerRow + 1);          // 1-based
-  if (checkDuplicate && fresh.length - H.headerRow - 1 >= objs.length) {
-    // A retry after an unclear failure: if the last rows already match, the first attempt got through.
-    const tail = fresh.slice(-objs.length), M = H.map, same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
-    if (tail.every((r, k) => same(r[M.exercise], objs[k].exercise) && same(r[M.set], objs[k].set) && same(r[M.actualReps], objs[k].actualReps) && same(r[M.actualWgt], objs[k].actualWgt) && same(r[M.day], objs[k].day)))
-      return { range: `${q(tab.title)} (already saved)`, alreadySaved: true };
+  if (checkFrom != null) {
+    const M = H.map, txt = v => String(v ?? '').trim(), same = (a, b) => txt(a) === txt(b) || (txt(a) !== '' && txt(b) !== '' && num(a) === num(b));
+    const day = v => { const d = typeof toDay === 'function' ? toDay(v) : null; return d && !isNaN(d) ? toSheetDate(d) : txt(v); };
+    const isOurs = (r, o) => r && day(r[M.date]) === day(o.date) && ['day', 'exercise', 'set', 'actualReps', 'actualWgt'].every(k => same(r[M[k]], o[k]));
+    const first = Math.max(H.headerRow + 1, checkFrom === 'tail' ? fresh.length - objs.length : checkFrom - 1);
+    for (let at = first; at + objs.length <= fresh.length; at++)
+      if (objs.every((o, k) => isOurs(fresh[at + k], o))) return { range: `${q(tab.title)} (already saved)`, alreadySaved: true };
   }
   const start = lastUsed + 1, end = start + objs.length - 1;
   if (end > tab.rowCount) await state.ds.addRows(id, tab.sheetId, end - tab.rowCount + 20);
   const values = objs.map(o => {
     const row = Array(maxCol - minCol + 1).fill(null);                // null = leave cell untouched
-    for (const [k, idx] of Object.entries(H.map)) row[idx - minCol] = o[k] ?? '';
+    for (const [k, idx] of Object.entries(H.map)) row[idx - minCol] = TEXT_COLS.includes(k) ? asText(o[k]) : o[k] ?? '';
     return row;
   });
   const range = `${q(tab.title)}!${colLetter(minCol)}${start}:${colLetter(maxCol)}${end}`;
+  onStart?.(start);
   await state.ds.update(id, range, values);
   return { range };
 }
@@ -1597,12 +1666,13 @@ async function doSave(whenStr, { retry = false } = {}) {
   const rows = collectRows(whenStr);
   if (!rows.length || state.saving) return;
   state.pendingWhen = whenStr;
+  if (!retry) state.saveStart = null;                    // the row this save was being written at, for a retry
   const usedTargets = state.entries.some(e => targetFor(e));
   if (state.offline || !navigator.onLine) return saved(rows, whenStr, usedTargets, null);       // no signal: keep it on the phone
   state.saving = true; updateSaveBar();
   openModal(`<div class="center" style="padding:18px 0"><div class="spinner"></div><b>Saving ${rows.length} set${rows.length > 1 ? 's' : ''}…</b><p class="muted small">Keep this page open.</p></div>`, { locked: true });
   try {
-    const res = await writeRows(rows, { checkDuplicate: retry });
+    const res = await writeRows(rows, { checkFrom: retry ? state.saveStart : null, onStart: n => { state.saveStart = n; } });
     state.saving = false;
     saved(rows, whenStr, usedTargets, res);
     if (state.ds === GoogleSource) fetchModel(state.sheet.id).catch(() => {});   // refresh the offline copy in the background
@@ -1621,7 +1691,15 @@ async function doSave(whenStr, { retry = false } = {}) {
 // After a save: written to the sheet (res), or kept on this phone to send later (res = null).
 function saved(rows, whenStr, usedTargets, res) {
   const queued = !res, exCount = new Set(rows.map(r => r.exercise)).size;
-  if (queued) store.set(OB_KEY(), [...outbox(), { rows, day: state.day, when: whenStr, usedTargets, at: Date.now() }]);
+  if (queued && !storeKeep(OB_KEY(), [...outbox(), { rows, day: state.day, when: whenStr, usedTargets, at: Date.now(), start: state.saveStart ?? null }])) {
+    saveDraftNow();
+    return openModal(`<div class="result err"><div class="r-icon" aria-hidden="true">!</div><h3>Not saved yet</h3>
+      <p>There's no connection, and this phone's browser storage is full, so the workout can't be kept here to send later.</p>
+      <p class="small">Your entries are still on the screen. <b>Keep the app open</b> and tap Try again once you have a signal.</p>
+      <button class="btn block" data-act="retry-save">Try again</button>
+      <button class="btn ghost block" data-act="close" style="margin-top:10px">Not now</button></div>`, { locked: true });
+  }
+  discardClips(state.entries.filter(e => e.clip && !clipSaves(e)));     // said on the save screen
   rows.forEach(r => addHistory(state.model, histOf(r)));
   store.del(draftKey(state.day));
   if (usedTargets) {                         // used up; if stamping fails, the date check in targetsUsed covers it
@@ -1952,6 +2030,7 @@ function showConfirm() {
   const already = state.day === OTHER ? 0 : state.model.historyRows.filter(r => norm(r.day) === norm(state.day) && (typeof toDay === 'function' && toDay(r.date) ? toLocalInput(toDay(r.date)) : String(r.date)) === today).length;
   const notes = [
     ...(already ? [`You already saved <b>${esc(state.day)}</b> today (${already} set${already === 1 ? '' : 's'}). Saving again adds these as more sets.`] : []),
+    ...state.entries.filter(e => e.clip?.state === 'done' && !clipSaves(e)).map(e => `The <b>${esc(cap(e.exercise))}</b> video has no sets logged with it, so it won't be saved and goes to your Google Drive trash. Go back and log a set to keep it.`),
     ...failedClips.map(e => `The <b>${esc(cap(e.exercise))}</b> video didn't upload, so it won't be saved with this workout. Go back to retry or remove it.`),
     ...(vc.big.length ? [`Unusually high, check before saving: ${vc.big.map(esc).join('; ')}.`] : []),
   ];
@@ -2037,7 +2116,8 @@ document.addEventListener('click', async ev => {
       closeModal();
       if (outbox().length) { toast('A workout is still waiting to send. Sign out after it\'s sent.', 4000); break; }
       if (state.token) google.accounts.oauth2.revoke(state.token, () => {});
-      state.token = null; state.model = null; state.sheet = null; $('#sheetName').textContent = '';
+      state.token = null; state.model = null; state.sheet = null; store.del('wl:cache');      // the offline copy of the sheet leaves this phone too
+      $('#sheetName').textContent = '';
       renderSignin(); break;
     case 'show-checks': closeModal(); renderValidation(); break;
     case 'ob-send': flushOutbox({ interactive: true }); break;
@@ -2054,7 +2134,7 @@ document.addEventListener('click', async ev => {
     case 'continue': state.suggestion = suggestDay(); startLogging(state.suggestion.day); break;
     case 'day': if (t.dataset.day !== state.day) { saveDraftNow(); startLogging(t.dataset.day); window.scrollTo({ top: 0 }); } break;
     case 'discard': {
-      const nv = state.entries.filter(x => x.clip?.fileId || x.clip?.state === 'uploading' || x.clip?.prev).length;
+      const nv = state.entries.filter(hasClip).length;
       if (!t.dataset.sure) {
         openModal(`<h3>Discard these entries?</h3><p>Everything you've logged for <b>${esc(state.day)}</b> since the last save is cleared.${nv ? ` Its ${nv === 1 ? 'video goes' : `${nv} videos go`} to your Google Drive trash.` : ''}</p>
           <button class="btn danger block" data-act="discard" data-sure="1">Discard</button>
@@ -2062,7 +2142,7 @@ document.addEventListener('click', async ev => {
         break;
       }
       closeModal();
-      if (nv) { try { if (typeof discardClips !== 'function') await loadScript('video.js'); discardClips(state.entries); } catch {} }
+      discardClips(state.entries);
       store.del(draftKey(state.day)); state.entries = entriesForDay(state.day); state.restored = false; renderLogger();
       break;
     }
@@ -2070,17 +2150,17 @@ document.addEventListener('click', async ev => {
     case 'fill': {
       const p = prevOf(e, j); if (!p) break;
       e.sets[j].reps = p.reps;
-      if (isCardio(e)) e.sets[j].note = p.notes || ''; else e.sets[j].wgt = kgTo(p.wgt, unitOf(e));
+      if (isCardio(e)) e.sets[j].note = p.notes || ''; else setWgt(e.sets[j], p.wgt, unitOf(e));
       rerenderCard(i); saveDraft(); break;
     }
     case 'other':
-      saveDraft(); startLogging(OTHER); window.scrollTo({ top: 0 });
+      saveDraftNow(); startLogging(OTHER); window.scrollTo({ top: 0 });
       if (!state.entries.length) showAdhoc();
       break;
     case 'pt-fill': {
       const ts = targetFor(e)?.sets[j]; if (!tgtFilled(ts)) break;
       if (str(ts.reps)) e.sets[j].reps = str(ts.reps);
-      if (str(ts.wgt)) e.sets[j].wgt = kgTo(ts.wgt, unitOf(e));
+      if (str(ts.wgt)) setWgt(e.sets[j], ts.wgt, unitOf(e));
       rerenderCard(i); saveDraft();
       if (e.sets[j].done && typeof restartRestFor === 'function') restartRestFor(i, j);
       break;
@@ -2111,9 +2191,9 @@ document.addEventListener('click', async ev => {
         // With PT targets, those numbers are used instead.
         const p = prevOf(e, j), ts = targetFor(e)?.sets[j];
         if (String(st.reps).trim() === '' && ts && str(ts.reps)) st.reps = str(ts.reps);
-        if (String(st.wgt).trim() === '' && ts && str(ts.wgt)) st.wgt = kgTo(ts.wgt, unitOf(e));
+        if (String(st.wgt).trim() === '' && ts && str(ts.wgt)) setWgt(st, ts.wgt, unitOf(e));
         if (String(st.reps).trim() === '' && /^\d+(\.\d+)?$/.test(String(e.targetReps).trim())) st.reps = String(e.targetReps).trim();
-        if (String(st.wgt).trim() === '' && p && String(p.wgt).trim() !== '' && !isCardio(e)) st.wgt = kgTo(p.wgt, unitOf(e));
+        if (String(st.wgt).trim() === '' && p && String(p.wgt).trim() !== '' && !isCardio(e)) setWgt(st, p.wgt, unitOf(e));
         st.done = true; rerenderCard(i); saveDraft();
         if (typeof startRest === 'function' && !isCardio(e)) startRest(i, j);   // no rest timer after cardio
       } else {
@@ -2124,22 +2204,25 @@ document.addEventListener('click', async ev => {
     }
     case 'unit': {
       const to = t.dataset.u, from = unitOf(e); if (!e || to === from) break;
-      e.sets.forEach(s => { if (str(s.wgt)) s.wgt = to === 'lb' ? kgTo(s.wgt, 'lb') : String(toKg(s.wgt, 'lb')); });   // what's typed is converted too
+      e.sets.forEach((s, j) => { if (str(s.wgt)) setWgt(s, to === 'lb' ? s.wgt : setKg(e, j), to); });   // what's typed is converted too
       e.unit = to; to === 'kg' ? store.del(unitKey(e.exercise)) : store.set(unitKey(e.exercise), to);
       rerenderCard(i); saveDraft(); break;
     }
     case 'addset': e.sets.push({ reps: '', wgt: '', note: '', showNote: false }); rerenderCard(i); saveDraft(); break;
     case 'rmset': if (e.sets.length > 1) { if (typeof restBelongsTo === 'function' && restBelongsTo(i, e.sets.length - 1)) stopRest(); e.sets.pop(); rerenderCard(i); saveDraft(); } break;
-    case 'rmex': state.entries.splice(i, 1); renderLogger(); saveDraft(); break;
+    case 'rmex':
+      if (hasClip(e) && !t.dataset.sure) { openModal(`<h3>Remove ${esc(e.exercise)}?</h3><p>Its video goes to your Google Drive trash.</p>
+        <button class="btn danger block" data-act="rmex" data-i="${i}" data-sure="1">Remove</button><button class="btn ghost block" data-act="close" style="margin-top:10px">Keep it</button>`); break; }
+      closeModal(); discardClips([e]); state.entries.splice(i, 1); renderLogger(); saveDraft(); break;
     case 'swap': showSwap(i); break;
     case 'ask-ex': askAI('ex', i); break;
     case 'vid-pick': case 'vid-retry': case 'vid-cancel': case 'vid-remove': videoAct(act, i); break;
     case 'swap-ok': doSwap(i); break;
     case 'unswap': {
       const n = e.sets.filter(isFilled).length;
-      if (n && !t.dataset.sure) { openModal(`<h3>Back to ${esc(e.swappedFrom.exercise)}?</h3><p>Your ${n} logged set${n > 1 ? 's' : ''} of ${esc(e.exercise)} will be cleared.</p>
+      if ((n || hasClip(e)) && !t.dataset.sure) { openModal(`<h3>Back to ${esc(e.swappedFrom.exercise)}?</h3><p>${[n && `Your ${n} logged set${n > 1 ? 's' : ''} of ${esc(e.exercise)} will be cleared.`, hasClip(e) && 'Its video goes to your Google Drive trash.'].filter(Boolean).join(' ')}</p>
         <div class="row"><button class="btn" data-act="unswap" data-i="${i}" data-sure="1">Undo swap</button><button class="btn ghost" data-act="close">Keep</button></div>`); break; }
-      closeModal(); Object.assign(e, e.swappedFrom, { swappedFrom: null, unit: undefined, sets: blankSets(e.sets.length) });
+      closeModal(); discardClips([e]); Object.assign(e, e.swappedFrom, { swappedFrom: null, clip: null, unit: undefined, sets: blankSets(e.sets.length) });
       rerenderCard(i); saveDraft(); break;
     }
     case 'adhoc': showAdhoc(); break;
@@ -2165,7 +2248,7 @@ document.addEventListener('click', async ev => {
       if (!DEMO) { try { await requestToken(); } catch (err) { toast(err.message, 4000); break; } }
       doSave(state.pendingWhen, { retry: false }); break;
     case 'retry-save':
-      try { await ensureToken(); } catch (err) { toast(err.message, 4000); break; }
+      if (navigator.onLine && !state.offline) { try { await ensureToken(); } catch (err) { toast(err.message, 4000); break; } }
       doSave(state.pendingWhen, { retry: true }); break;
     case 'demo-rows': if (state.lastWrite) showDemoWrite(state.lastWrite.range, state.lastWrite.rows); break;
   }
@@ -2206,8 +2289,8 @@ $('#menuBtn').addEventListener('click', showMenu);
   catch (e) { canOffline ? openOffline(last, cache) : renderSignin(e.message); }
 })();
 </script>
-<script src="progress.js?v=711f387dcc"></script>
-<script src="rest.js?v=711f387dcc"></script>
-<script src="install.js?v=711f387dcc"></script>
+<script src="progress.js?v=bc926d0681"></script>
+<script src="rest.js?v=bc926d0681"></script>
+<script src="install.js?v=bc926d0681"></script>
 </body>
 </html>

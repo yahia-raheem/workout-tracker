@@ -55,7 +55,7 @@ function askContext() {
       if (ts.length) L.push(`Trainer's targets today: ${ts.join(', ')}${tn.length ? ` (note: ${tn.join('; ')})` : ''}`);
     }
     const done = e.sets.map((s, j) => ({ s, j })).filter(x => isFilled(x.s))
-      .map(x => askSet({ reps: x.s.reps, wgt: cardio ? '' : toKg(x.s.wgt, u), type: x.s.type, notes: x.s.note }, cardio));
+      .map(x => askSet({ reps: x.s.reps, wgt: cardio ? '' : setKg(e, x.j), type: x.s.type, notes: x.s.note }, cardio));
     if (done.length) L.push(`Logged so far today: ${done.join('; ')}`);
     const ss = askSessions(e.exercise);
     L.push('', ss.length ? `Previous sessions (newest first${cardio ? '' : ', reps × kg'}):` : 'No previous sessions of this exercise yet.');
@@ -67,7 +67,7 @@ function askContext() {
       L.push(`- ${e.exercise}${e.swappedFrom ? ` (instead of ${e.swappedFrom.exercise})` : ''}: ${e.sets.length} × ${str(e.targetReps) ? e.targetReps : '—'}${cardio ? ' min' : ''}${askRest(e.rest)}` +
         (last ? ` (last time ${last.rows.map(r => askSet({ ...r, notes: '' }, cardio)).join(', ')})` : ''));
     });
-    const lastDay = [...m.historyRows].reverse().find(r => norm(r.day) === norm(state.day));
+    const lastDay = m.historyRows.filter(r => norm(r.day) === norm(state.day)).reduce((a, r) => !a || String(r.date) >= String(a.date) ? r : a, null);
     if (lastDay) L.push(`Last time I did this day: ${askDate(lastDay.date)}`);
     const w = cardioWeek(), dates = new Set();
     m.historyRows.forEach(r => { const d = typeof toDay === 'function' ? toDay(r.date) : null; if (d && d >= w.start && d <= w.end) dates.add(`${askDate(r.date)}|${norm(r.day)}`); });

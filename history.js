@@ -25,6 +25,7 @@ const hxClean = v => { const n = Number(v); return v === '' || v === null || v =
 async function hxLoad() {
   const H = state.model.history;
   const rows = rawAsText(await hxRaw(`${q(H.title)}!A1:Z`));
+  syncHistCols(rows);
   const M = H.map, by = new Map();
   rows.forEach((r, i) => {
     if (i <= H.headerRow) return;
@@ -38,7 +39,7 @@ async function hxLoad() {
   HX.sessions = [...by.values()].sort((a, b) => ((hxDate(b.date) || 0) - (hxDate(a.date) || 0)) || (b.rows[0].sheetRow - a.rows[0].sheetRow));
 }
 // What a row looked like when it was shown: checked again right before writing.
-const hxPrint = (r, M) => ['date', 'day', 'exercise', 'set', 'actualReps', 'actualWgt', 'notes'].map(k => String(r[M[k]] ?? '').trim()).join('␟');
+const hxPrint = (r, M) => ['date', 'day', 'exercise', 'set', 'actualReps', 'actualWgt', 'notes', 'video', 'ptComment'].map(k => String(r[M[k]] ?? '').trim()).join('␟');
 
 /* ----------------------------------- the list ----------------------------------- */
 async function renderPastWorkouts(keepPlace) {
@@ -116,8 +117,7 @@ function renderWorkout() {
         <small class="hx-was">New</small>
       </div>`;
     }).join('');
-    const vr = g.rows.find(r => /^https?:\/\//i.test(r.video || ''));
-    const vid = vr ? `<div class="hx-vid"><a class="text-btn" href="${esc(vr.video)}" target="_blank" rel="noopener">▶ Watch video</a>${vr.ptComment ? `<p class="small" dir="auto">💬 PT: ${esc(vr.ptComment)}</p>` : ''}</div>` : '';
+    const vid = g.rows.filter(hxHasVideo).map(vr => `<div class="hx-vid"><a class="text-btn" href="${esc(vr.video)}" target="_blank" rel="noopener">▶ Watch video</a>${vr.ptComment ? `<p class="small" dir="auto">💬 PT: ${esc(vr.ptComment)}</p>` : ''}</div>`).join('');
     return `<div class="hx-ex"><div class="hx-ex-name">${esc(cap(g.ex))} <span class="muted small">${esc(g.cat)}</span></div>${vid}
       <div class="hx-set head"><span>${cardio ? 'Rnd' : 'Set'}</span><span>${cardio ? 'Min' : 'Reps'}</span><span>${cardio ? '' : 'Kg'}</span><span></span></div>
       ${saved}${added}
@@ -164,7 +164,20 @@ function hxPickExercise() {
 }
 
 /* ----------------------------------- saving ----------------------------------- */
-async function hxSave({ deleteAll = false } = {}) {
+const hxHasVideo = r => /^https?:\/\//i.test(r.video || '');
+// Deleting a set that carries the exercise's video: the video and the PT's comment move to another set of that
+// exercise. With none left, the video goes too (lost) → Drive trash.
+function hxVideoMoves(del, added) {
+  const s = HX.cur.s, moves = [], lost = [], used = new Set();
+  s.rows.filter(r => del.has(r.sheetRow) && hxHasVideo(r)).forEach(r => {
+    const ok = x => norm(x.exercise) === norm(r.exercise) && !used.has(x) && !hxHasVideo(x);
+    const to = s.rows.find(x => !del.has(x.sheetRow) && ok(x)) || added.find(ok);
+    if (to) { used.add(to); moves.push({ from: r, to }); } else lost.push(r);
+  });
+  return { moves, lost };
+}
+const hxLostText = lost => `The ${lost.map(r => `<b>${esc(cap(r.exercise))}</b>`).join(', ')} video${lost.length > 1 ? 's go' : ' goes'} to the Google Drive trash${lost.some(r => r.ptComment) ? ', and the PT\'s comment is deleted' : ''}.`;
+async function hxSave({ deleteAll = false, sure = false } = {}) {
   const c = HX.cur; if (!c || HX.busy) return;
   const s = c.s, M = state.model.history.map, H = state.model.history;
   const del = deleteAll ? new Set(s.rows.map(r => r.sheetRow)) : new Set(c.del);
@@ -182,6 +195,12 @@ async function hxSave({ deleteAll = false } = {}) {
   }
   const upd = s.rows.filter(r => !del.has(r.sheetRow)).filter(r => dateChanged || hxChanged(r, c.vals.get(r.sheetRow)));
   if (!upd.length && !del.size && !added.length) return toast('Nothing changed');
+  const { moves, lost } = hxVideoMoves(del, added);
+  if (lost.length && !deleteAll && !sure) {
+    return openModal(`<h3>Delete the video too?</h3><p>No sets are left for ${lost.length > 1 ? 'these exercises' : 'this exercise'}. ${hxLostText(lost)}</p>
+      <button class="btn danger block" data-act="hx-save-sure">Save and delete</button>
+      <button class="btn ghost block" data-act="close" style="margin-top:10px">Go back</button>`);
+  }
   HX.busy = true;
   openModal(`<div class="center" style="padding:18px 0"><div class="spinner"></div><b>${deleteAll ? 'Deleting the workout…' : 'Saving changes…'}</b><p class="muted small">Keep this page open.</p></div>`, { locked: true });
   try {
@@ -202,24 +221,30 @@ async function hxSave({ deleteAll = false } = {}) {
     const cols = Object.values(M), minCol = Math.min(...cols), maxCol = Math.max(...cols);
     const data = upd.map(r => {
       const v = c.vals.get(r.sheetRow), row = Array(maxCol - minCol + 1).fill(null);
-      row[M.date - minCol] = c.date; row[M.actualReps - minCol] = hxNum(v.reps); row[M.actualWgt - minCol] = hxNum(v.wgt); row[M.notes - minCol] = v.notes.trim();
+      row[M.date - minCol] = c.date; row[M.actualReps - minCol] = hxNum(v.reps); row[M.actualWgt - minCol] = hxNum(v.wgt); row[M.notes - minCol] = asText(v.notes);
       if ('setType' in M) row[M.setType - minCol] = v.type || '';
       return { range: `${q(H.title)}!${colLetter(minCol)}${r.sheetRow}:${colLetter(maxCol)}${r.sheetRow}`, values: [row] };
+    });
+    moves.filter(m => m.to.sheetRow).forEach(m => {
+      const put = (k, v) => k in M && data.push({ range: `${q(H.title)}!${colLetter(M[k])}${m.to.sheetRow}:${colLetter(M[k])}${m.to.sheetRow}`, values: [[v]] });
+      put('video', m.from.video); put('ptComment', asText(m.from.ptComment));
     });
     if (data.length) await hxWriteMany(data);
     if (added.length) {
       const plan = state.model.plan || [];
       await writeRows(added.map(a => {
         const p = plan.find(x => norm(x.day) === norm(s.day) && norm(x.exercise) === norm(a.exercise));
-        const wgt = hxNum(a.wgt), cardio = isCardioCat(a.category);
-        return { date: c.date, day: s.day, category: a.category, exercise: a.exercise, set: a.set, targetReps: p ? num(p.reps) : '',
+        const wgt = hxNum(a.wgt), cardio = isCardioCat(a.category), mv = moves.find(m => m.to === a)?.from;
+        return { ...(mv && { video: mv.video, ptComment: mv.ptComment }), date: c.date, day: s.day, category: a.category, exercise: a.exercise, set: a.set, targetReps: p ? num(p.reps) : '',
           actualReps: hxNum(a.reps), targetWgt: cardio ? '' : wgt, actualWgt: cardio ? '' : wgt, notes: a.notes.trim(), plan: s.plan, setType: cardio ? '' : a.type || '' };
       }));
     }
     if (del.size) await state.ds.deleteRows(state.sheet.id, H.sheetId, [...del]);
+    const trash = await Promise.all(lost.map(r => trashFile(driveIdOf(r.video))));
+    const vNote = trash.includes('foreign') ? ' Its video couldn\'t be deleted from this Google account: if the link still opens, delete it in Google Drive.' : trash.includes('later') ? ' Its video goes to the Drive trash the next time you open the app.' : '';
     await hxRefreshModel();
     const bits = [upd.length && `${upd.length} updated`, added.length && `${added.length} added`, del.size && `${del.size} deleted`].filter(Boolean);
-    closeModal(); toast(deleteAll ? 'Workout deleted' : `Saved: ${bits.join(', ')}`, 3000);
+    closeModal(); toast((deleteAll ? 'Workout deleted.' : `Saved: ${bits.join(', ')}.`) + vNote, vNote ? 6000 : 3000);
     if (deleteAll || (del.size === s.rows.length && !added.length)) return renderPastWorkouts(true);
     await renderPastWorkouts(true);
     // reopen the same workout (its rows have new numbers after a deletion)
@@ -374,6 +399,7 @@ document.addEventListener('click', async ev => {
     case 'hx-reauth': try { await requestToken(); closeModal(); toast('Signed in again, tap Save'); } catch (e) { toast(e.message); } break;
     case 'hx-del': { const c = HX.cur, r = Number(t.dataset.r); if (!c) break; c.del.has(r) ? c.del.delete(r) : c.del.add(r); renderWorkout(); break; }
     case 'hx-save': hxSave(); break;
+    case 'hx-save-sure': hxSave({ sure: true }); break;
     case 'hx-add-set': hxAddSet(t.dataset.ex, t.dataset.cat); break;
     case 'hx-unadd': { const c = HX.cur; if (!c) break; c.added = c.added.filter(a => a.id !== Number(t.dataset.n)); renderWorkout(); break; }
     case 'hx-add-ex': hxPickExercise(); break;
@@ -383,7 +409,8 @@ document.addEventListener('click', async ev => {
     }
     case 'hx-del-all': {
       const s = HX.cur?.s; if (!s) break;
-      openModal(`<h3>Delete this workout?</h3><p>${esc(s.day)} on ${esc(hxFmt(s.date))}: <b>${s.rows.length} row${s.rows.length === 1 ? '' : 's'}</b> will be removed from Historical Data.</p>
+      const vids = s.rows.filter(hxHasVideo);
+      openModal(`<h3>Delete this workout?</h3><p>${esc(s.day)} on ${esc(hxFmt(s.date))}: <b>${s.rows.length} row${s.rows.length === 1 ? '' : 's'}</b> will be removed from Historical Data.${vids.length ? ' ' + hxLostText(vids) : ''}</p>
         <p class="muted small">This can't be undone from the app. The sheet's version history (File → Version history in Google Sheets) can still bring it back.</p>
         <button class="btn danger block" data-act="hx-del-yes">Delete workout</button>
         <button class="btn ghost block" data-act="close" style="margin-top:10px">Keep it</button>`);

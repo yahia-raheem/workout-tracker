@@ -179,12 +179,12 @@ const DemoSource = (() => {
     async batchGetRaw(id, ranges) { await sleep(250); return ranges.map(r => cut(book.tabs[tabOf(r)], r).map(row => row.slice())); },
     async addRows() {},
     async addSheet(id, title) { await sleep(200); book.tabs[title] = []; ids[title] = Math.max(...Object.values(ids)) + 1; return ids[title]; },
-    async update(id, range, values) {
+    async update(id, range, values, input = 'USER_ENTERED') {
       await sleep(300);
       const tab = book.tabs[tabOf(range)];
       const [, col, row] = range.match(/!([A-Z]+)(\d+)/);
       const c0 = col.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-      values.forEach((r, k) => { const target = tab[Number(row) - 1 + k] = tab[Number(row) - 1 + k] || []; r.forEach((v, x) => { if (v !== null) target[c0 + x] = v; }); });
+      values.forEach((r, k) => { const target = tab[Number(row) - 1 + k] = tab[Number(row) - 1 + k] || []; r.forEach((v, x) => { if (v !== null) target[c0 + x] = input === 'USER_ENTERED' && typeof v === 'string' && v[0] === "'" ? v.slice(1) : v; }); });
       window.__demoBook = book;
     },
     async batchUpdateValues(id, data) { for (const d of data) await this.update(id, d.range, d.values); },

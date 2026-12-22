@@ -794,6 +794,164 @@ def body_measurements_add_and_fix(E):
         b = book(pg, 'Body Data'); assert len(b) == n0 + 1 and b[-1][9] == 66.9
 
 # ------------------------------------------------------------------ runner
+# ------------------------------------------------------------------ December check: 15 fixes
+def day(pg, d='upper A'):
+    pg.wait_for_selector('.card'); pg.click(f'[data-act=day][data-day="{d}"]'); pg.wait_for_timeout(300)
+def put(pg, i, j, reps, wgt):
+    pg.fill(f'input[data-f=reps][data-i="{i}"][data-j="{j}"]', str(reps)); pg.fill(f'input[data-f=wgt][data-i="{i}"][data-j="{j}"]', str(wgt))
+def save(pg, date=None, ok='.result.ok'):
+    pg.click('#saveBtn'); pg.wait_for_selector('[data-act=confirm-save]')
+    if date: pg.fill('#when', date)
+    pg.click('[data-act=confirm-save]'); pg.wait_for_selector(ok)
+def clip_done(pg, i): pg.wait_for_function(f"state.entries[{i}].clip?.state === 'done'", timeout=10000)
+def videos_on(pg): pg.evaluate("state.model.videos = true; window.__demoTrashed = []; window.__demoUploadStepMs = 20; renderLogger()")
+def rows_n(pg): return len(book(pg, 'Historical Data'))
+def ago(pg, n): return pg.evaluate(f"toSheetDate(new Date(Date.now() - {n} * 864e5))")
+
+@test
+def same_numbers_on_another_date_are_saved(E):
+    with E.page('?demo') as pg:
+        day(pg); put(pg, 1, 0, 10, 20); save(pg, ago(pg, 2)); pg.click('.result [data-act=close]'); n = rows_n(pg)
+        # offline, same numbers, today → sent, and only once even if the first try did get through
+        pg.context.set_offline(True); put(pg, 1, 0, 10, 20); save(pg); pg.click('.result [data-act=close]')
+        pg.evaluate("window.__u = DemoSource.update; let once = true; DemoSource.update = async (...a) => { const r = await __u.apply(DemoSource, a); if (once) { once = false; throw new TypeError('Load failed'); } return r; }; 0")
+        pg.context.set_offline(False); pg.wait_for_timeout(2500)
+        assert rows_n(pg) == n + 1
+        pg.evaluate("flushOutbox()"); pg.wait_for_function("outbox().length === 0"); pg.wait_for_timeout(300); assert rows_n(pg) == n + 1
+        # Try again after an error before anything was written, same numbers as the last row, same date
+        pg.evaluate("let k = 0; DemoSource.update = async (...a) => { if (!k++) throw new Error('hiccup'); return __u.apply(DemoSource, a); }; 0")
+        put(pg, 1, 0, 10, 20); save(pg, ok='.result.err'); pg.click('[data-act=retry-save]'); pg.wait_for_selector('.result.ok')
+        assert rows_n(pg) == n + 2
+
+@test
+def next_day_goes_by_date(E):
+    with E.page('?demo') as pg:
+        day(pg); put(pg, 1, 0, 10, 20); save(pg); pg.click('.result [data-act=close]'); nx = pg.evaluate("nextPlanDay().day")
+        day(pg, 'upper B'); put(pg, 1, 0, 10, 77); save(pg, ago(pg, 90)); pg.click('.result [data-act=close]')
+        assert pg.evaluate("nextPlanDay().day") == nx
+        assert pg.evaluate("fetchModel(state.sheet.id).then(r => nextPlanDay(r.model).day)") == nx
+        assert pg.evaluate("[...state.model.prev.values()].every(r => String(r.wgt) !== '77')"), 'an old workout is not "last time"'
+
+@test
+def full_storage_never_loses_a_workout(E):
+    with E.page('?demo') as pg:
+        day(pg); put(pg, 1, 0, 11, 21); pg.wait_for_timeout(400); n = rows_n(pg)
+        pg.evaluate("window.__s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('wl:outbox') && localStorage.getItem('wl:cache')) throw new Error('full'); return __s.call(this, k, v); }; localStorage.setItem('wl:cache', 'x'); 0")
+        pg.context.set_offline(True); save(pg); assert pg.evaluate("outbox().length") == 1, 'the offline copy makes room'
+        pg.click('.result [data-act=close]')
+        pg.evaluate("Storage.prototype.setItem = function (k, v) { if (k.startsWith('wl:outbox')) throw new Error('full'); return __s.call(this, k, v); }; 0")
+        put(pg, 1, 0, 12, 22); save(pg, ok='.result.err'); assert 'storage is full' in pg.inner_text('#modal')
+        assert pg.input_value('input[data-f=reps][data-i="1"][data-j="0"]') == '12' and pg.evaluate("!!store.get(draftKey(state.day))")
+        pg.evaluate("Storage.prototype.setItem = __s; 0"); pg.context.set_offline(False); pg.wait_for_function("outbox().length === 0"); pg.wait_for_timeout(300)
+        pg.click('[data-act=retry-save]'); pg.wait_for_selector('.result.ok'); assert rows_n(pg) == n + 2
+
+@test
+def clips_that_are_not_saved_are_said_and_trashed(E):
+    with E.page('?demo') as pg:
+        day(pg); videos_on(pg); tr = lambda: pg.evaluate("window.__demoTrashed"); fid = lambda i: pg.evaluate(f"state.entries[{i}].clip.fileId")
+        # no sets logged for it
+        attach_video(pg, 1); clip_done(pg, 1); a = fid(1); put(pg, 2, 0, 10, 20)
+        pg.click('#saveBtn'); assert 'no sets logged with it' in pg.inner_text('#modal'); pg.click('[data-act=confirm-save]'); pg.wait_for_selector('.result.ok'); pg.click('.result [data-act=close]')
+        assert tr() == [a]
+        # swap, then undo after filming the replacement
+        day(pg, 'lower A'); attach_video(pg, 1); clip_done(pg, 1); b = fid(1)
+        pg.click('[data-act=swap][data-i="1"]'); assert 'Drive trash' in pg.inner_text('#modal'); pg.click('[data-act=swap-ok]'); pg.wait_for_timeout(200); assert tr() == [a, b]
+        attach_video(pg, 1); clip_done(pg, 1); c = fid(1)
+        pg.click('[data-act=unswap]'); assert 'Drive trash' in pg.inner_text('#modal'); pg.click('[data-act=unswap][data-sure="1"]'); pg.wait_for_timeout(200)
+        assert tr() == [a, b, c] and pg.evaluate("state.entries[1].clip") is None
+        # removing an added exercise
+        pg.click('[data-act=adhoc]'); pg.click('[data-act=adhoc-add]'); n = pg.evaluate('state.entries.length') - 1; pg.wait_for_timeout(600)
+        attach_video(pg, n); clip_done(pg, n); d = fid(n)
+        pg.click(f'[data-act=rmex][data-i="{n}"]'); pg.click('[data-act=rmex][data-sure="1"]'); pg.wait_for_timeout(200)
+        assert tr() == [a, b, c, d] and pg.evaluate('state.entries.length') == n
+        # honest when Drive can't be asked
+        attach_video(pg, 1); clip_done(pg, 1); pg.evaluate("window.__demoTrashResult = 'later'"); pg.click('#vid-1 [data-act=vid-remove]'); pg.click('[data-act=vid-remove-yes]'); pg.wait_for_timeout(200)
+        assert 'next time' in pg.inner_text('#toast')
+        # cancel, then pick another straight away: the second one is kept
+        pg.evaluate("window.__demoTrashResult = null; window.__demoUploadStepMs = 200")
+        attach_video(pg, 1, name='WRONG.mp4'); pg.click('#vid-1 [data-act=vid-cancel]'); attach_video(pg, 1, name='RIGHT.mp4'); clip_done(pg, 1); pg.wait_for_timeout(1500)
+        assert pg.evaluate("state.entries[1].clip.name") == 'RIGHT.mp4'
+
+@test
+def past_workout_deletes_keep_or_trash_the_video(E):
+    with E.page('?demo') as pg:
+        day(pg); videos_on(pg); attach_video(pg, 1); clip_done(pg, 1); c = pg.evaluate("state.entries[1].clip")
+        put(pg, 1, 0, 10, 20); put(pg, 1, 1, 9, 20); put(pg, 2, 0, 8, 20); save(pg); pg.click('.result [data-act=close]')
+        pg.evaluate("(async () => { await ensureHistCol('ptComment'); const M = state.model.history.map, t = __demoBook.tabs['Historical Data']; t.find(r => r[M.video] === '%s')[M.ptComment] = '=good'; })()" % c['link'])
+        open_menu_item(pg, 'hx-workouts'); pg.wait_for_selector('.hx-item'); pg.click('[data-act=hx-open][data-k="0"]'); pg.wait_for_selector('.hx-set')
+        M = pg.evaluate("state.model.history.map"); mine = lambda: [r for r in book(pg, 'Historical Data')[1:] if len(r) > M['video'] and r[M['video']] == c['link']]
+        pg.click('[data-act=hx-del] >> nth=0'); pg.click('[data-act=hx-save]'); pg.wait_for_function("!HX.busy && HX.cur?.s.rows.length === 2", timeout=10000)
+        assert len(mine()) == 1 and str(mine()[0][M['actualReps']]) == '9' and mine()[0][M['ptComment']] == '=good', mine()
+        assert pg.evaluate("window.__demoTrashed") == []
+        pg.click('[data-act=hx-del] >> nth=0'); pg.click('[data-act=hx-save]'); pg.wait_for_selector('[data-act=hx-save-sure]'); assert "comment is deleted" in pg.inner_text('#modal')
+        pg.click('[data-act=hx-save-sure]'); pg.wait_for_function("!HX.busy && HX.cur?.s.rows.length === 1", timeout=10000)
+        assert mine() == [] and pg.evaluate("window.__demoTrashed") == [c['fileId']]
+
+@test
+def foreign_video_and_new_column_and_notes(E):
+    with E.page('?demo') as pg:
+        day(pg); videos_on(pg); attach_video(pg, 1); clip_done(pg, 1); put(pg, 1, 0, 10, 20)
+        pg.click('[data-act=note][data-i="1"][data-j="0"]'); pg.fill('.set-note input[data-i="1"][data-j="0"]', '8-10')
+        sent = "window.__sent = []; { const u = DemoSource.update; DemoSource.update = function (...a) { __sent.push(a[2]); return u.apply(this, a); }; } 0"
+        pg.evaluate(sent); save(pg); pg.click('.result [data-act=close]')
+        assert "'8-10" in [x for v in pg.evaluate("__sent") for r in v for x in r], 'notes go to Sheets as text'
+        assert book(pg, 'Historical Data')[-1][pg.evaluate("state.model.history.map.notes")] == '8-10'
+        # the app was open before the column existed
+        pg.evaluate("delete state.model.history.map.video; 0"); pg.evaluate("renderMyVideos()"); pg.wait_for_selector('.vr-item')
+        pg.evaluate("window.__demoTrashResult = 'foreign'"); pg.click('[data-act=my-vid-del]'); pg.click('[data-act=my-vid-del-yes]'); pg.wait_for_selector('[data-act=my-vid-del-force]')
+        assert 'another Google account' in pg.inner_text('#modal') and pg.evaluate("vrLoad().then(x => x.length)") == 1; shot(pg, 'video_foreign')
+        pg.click('[data-act=my-vid-del-force]'); pg.wait_for_function("!VR.busy && !document.querySelector('.vr-item')", timeout=10000)
+
+@test
+def other_link_keeps_last_number_and_lb_is_exact(E):
+    with E.page('?demo') as pg:
+        day(pg); put(pg, 1, 0, 10, 33); pg.evaluate("document.querySelector('[data-act=other]').click()"); pg.wait_for_timeout(500)
+        assert pg.evaluate("store.get(draftKey('upper A')).entries[1].sets[0].wgt") == '33'
+        for kg in (2.5, 7.5, 40, 22.5):
+            r = pg.evaluate("""kg => { const e = { exercise: 'zz lb', unit: 'lb', sets: [{ reps: '5', wgt: '' }] }; setWgt(e.sets[0], kg, 'lb'); const a = setKg(e, 0);
+              state.model.lastSess.set('zz lb', { key: 'k', date: '2026-01-01', rows: [{ exercise: 'zz lb', set: '1', reps: '5', wgt: String(kg), type: '' }] });
+              const typed = { ...e, sets: [{ reps: '5', wgt: kgTo(kg, 'lb') }] }, other = { ...e, sets: [{ reps: '5', wgt: '100' }] };
+              return [a, setKg(typed, 0), setKg(other, 0)]; }""", kg)
+            assert r == [kg, kg, 45.36], r
+
+# The real Drive code, with Google's answers faked inside the page (slow space check, sharing refused twice)
+FAKE_DRIVE = r"""state.token = 't'; state.tokenExpiry = Date.now() + 36e5; window.__calls = []; window.__noShare = false;
+{ const realFetch = window.fetch, js = (b, st = 200, h = {}) => new Response(JSON.stringify(b), { status: st, headers: h });
+  window.fetch = async (u, o = {}) => { u = String(u); if (!u.includes('googleapis.com')) return realFetch(u, o);
+    __calls.push((o.method || 'GET') + ' ' + u.split('googleapis.com')[1].split('?')[0]);
+    if (u.includes('/about')) { await sleep(700); return js({ storageQuota: {} }); }
+    if (u.includes('/permissions')) return __noShare ? js({ error: { message: 'Sharing is off' } }, 403) : js({ id: 'p' });
+    if (u.includes('uploadType')) return js({}, 200, { Location: 'https://up.example/s' });
+    return js({ id: 'folder', files: [{ id: 'folder' }] }); }; }
+let __n = 0; putChunk = async (u, s, f) => { __calls.push('SEND ' + f.name); await sleep(50); __n++; return { id: 'F' + __n, webViewLink: 'https://drive.google.com/file/d/F' + __n + '/view' }; };
+demoUpload = (u, f, file) => driveUpload(u, f, file);
+trashFile = eval('(' + trashFile.toString().replace(/if \(DEMO\).*\n/, '') + ')'); 0"""
+
+@test
+def real_drive_code_cancel_share_and_later_trash(E):
+    with E.page('?demo') as pg:
+        day(pg); videos_on(pg); pg.evaluate("loadScript('video.js').then(() => 0)"); pg.evaluate(FAKE_DRIVE)
+        calls = lambda: pg.evaluate("__calls")
+        # cancelled during the first step, another picked: the first is never sent
+        attach_video(pg, 1, name='WRONG.mp4'); pg.click('#vid-1 [data-act=vid-cancel]'); attach_video(pg, 1, name='RIGHT.mp4'); clip_done(pg, 1); pg.wait_for_timeout(900)
+        assert [c for c in calls() if 'SEND' in c] == ['SEND RIGHT.mp4'] and pg.evaluate("state.entries[1].clip.name") == 'RIGHT.mp4', calls()
+        # sharing fails: Retry shares the same file, it isn't sent again
+        pg.evaluate("__calls.length = 0; __noShare = true"); attach_video(pg, 2, name='B.mp4'); pg.wait_for_function("state.entries[2].clip?.state === 'error'")
+        assert "couldn't be shared" in pg.inner_text('#vid-2'); fid = pg.evaluate("state.entries[2].clip.fileId")
+        pg.evaluate("__noShare = false"); pg.click('#vid-2 [data-act=vid-retry]'); clip_done(pg, 2)
+        assert sum('SEND' in c for c in calls()) == 1 and pg.evaluate("state.entries[2].clip.fileId") == fid, calls()
+        # sign-in expired: said, remembered, and done later
+        pg.evaluate("__calls.length = 0; state.tokenExpiry = 0"); pg.click('#vid-2 [data-act=vid-remove]'); pg.click('[data-act=vid-remove-yes]'); pg.wait_for_timeout(200)
+        assert 'next time' in pg.inner_text('#toast') and calls() == [] and pg.evaluate("store.get('wl:trash')") == [fid]
+        pg.evaluate("state.tokenExpiry = Date.now() + 36e5; flushTrash = eval('(' + flushTrash.toString().replace('DEMO ||', '') + ')'); flushTrash()"); pg.wait_for_timeout(300)
+        assert calls() == ['PATCH /drive/v3/files/' + fid] and pg.evaluate("store.get('wl:trash')") is None, calls()
+
+@test
+def sign_out_removes_offline_copy(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.evaluate("store.set('wl:cache', { id: 'x' }); document.body.insertAdjacentHTML('beforeend', '<button data-act=signout id=so></button>'); document.getElementById('so').click()")
+        assert pg.evaluate("localStorage.getItem('wl:cache')") is None
+
 def main():
     want = sys.argv[1:]
     port = free_port()
