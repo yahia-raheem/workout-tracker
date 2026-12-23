@@ -952,6 +952,117 @@ def sign_out_removes_offline_copy(E):
         pg.wait_for_selector('.card'); pg.evaluate("store.set('wl:cache', { id: 'x' }); document.body.insertAdjacentHTML('beforeend', '<button data-act=signout id=so></button>'); document.getElementById('so').click()")
         assert pg.evaluate("localStorage.getItem('wl:cache')") is None
 
+# ------------------------------------------------------------------ Download my data (the file v2 imports)
+XP_SEED = r"""(() => { const T = __demoBook.tabs, H = T['Historical Data'], h = H.findIndex(r => r.includes('Exercise')), c = H[h];
+  const w = Math.max(...H.map(r => r.length)); c[w] = 'Set Type'; c[w + 1] = 'Video'; c[w + 2] = 'PT Comment';
+  const at = n => c.indexOf(n), row = o => { const r = Array(w + 3).fill(''); for (const k in o) r[at(k)] = o[k]; H.push(r); };
+  const b = { 'Date': 46350, 'Day': 'upper A', 'Category': 'chest', 'Exercise': 'zz press', 'Target Reps': 46244, 'Plan Name': T.Plan.flat().find(x => /Plan/.test(x) && !/Name/.test(x)) };
+  row({ ...b, 'Set': 1, 'Actual Reps': 12, 'Actual Wgt': 7.5, 'Set Type': 'Warm-up' });
+  row({ ...b, 'Set': 2, 'Actual Reps': 8, 'Actual Wgt': 22.68, 'Target Wgt': 22.5, 'Notes': '8-10', 'Video': 'https://drive.google.com/file/d/abc/view', 'PT Comment': '=good depth' });
+  row({ ...b, 'Set': 3, 'Actual Reps': 6, 'Actual Wgt': '', 'Set Type': 'D', 'Video': 'deleted by trainee' });
+  row({ ...b, 'Set': 4, 'Actual Reps': 5, 'Actual Wgt': 20, 'Set Type': 'to failure', 'Date': '11/25/2026' });
+  T['Body Data'].push(['', 46350, 101.5, 80, '', '', '', '', 38, 67.25, 95, 25, 0.2]);
+  T['Diet Log'] && T['Diet Log'].push([46350, 'Lunch', 'planned', 'rice (cooked)', 1500, 'g', 1500, 1950, 40.5, '', 4.5, 'x', '', '']);
+  T['Plan Archive'] = [['Archived on', 'Plan Name', 'Day', 'Category', 'Exercise', '# Sets', 'Target Reps', 'Rest', 'Notes', 'Exercise Video link', 'Weekly Cardio (min)'],
+    ['2026-05-01 10:00:00', 'Old plan', 'A', 'chest', 'zz press', 3, 10, 1, 'slow', 'https://youtu.be/x', 90], ['2026-05-01 10:00:00', 'Old plan', 'B', 'legs', 'zz squat', 4, '8-10', 120, '', '', 90],
+    ['2026-08-01 09:30:00', 'Second plan', 'A', 'chest', 'zz press', 3, 10, '', '', '', '']];
+  T['PT Targets'] = [['Day', 'Exercise', 'Set', 'Reps', 'Weight', 'Note', 'Plan Name', 'Saved at', 'Used on'], ['upper A', 'zz press', 1, 10, 22.5, 'slow', 'P', '2026-11-04 09:00', ''], ['upper A', 'zz press', 3, 8, '', '', 'P', '2026-11-04 09:00', '']];
+  const get = DemoSource.batchGet; DemoSource.batchGet = async (id, r) => (await get.call(DemoSource, id, r)).map(t => t.map(x => x.map(v => v === '46244' ? '8-10' : v)));     // as Sheets shows it
+  window.__writes = []; for (const k of ['update', 'batchUpdateValues', 'addRows', 'addColumns', 'addSheet', 'deleteRows']) { const f = DemoSource[k]; DemoSource[k] = function (...a) { __writes.push(k); return f.apply(this, a); }; }
+})()"""
+LOG_KEYS = {'date', 'meal', 'status', 'food', 'amount', 'unit', 'grams', 'kcal', 'p', 'c', 'f', 'notes'}
+def xp_open(pg):
+    pg.evaluate("Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true })")
+    open_menu_item(pg, 'xp-start'); pg.wait_for_selector('[data-act=xp-save], #modal .result.err', timeout=15000)
+def xp_file(pg):
+    with pg.expect_download() as d: pg.click('[data-act=xp-save]')
+    return d.value.suggested_filename, json.load(open(d.value.path(), encoding='utf-8'))
+def xp_check(d):
+    """Every date is text, every key is there."""
+    iso = lambda s: len(s) == 10 and s[4] == s[7] == '-' and s.replace('-', '').isdigit()
+    assert (d['app'], d['kind'], d['version']) == ('workout-log', 'export', 1)
+    for r in d['history']:
+        assert set(r) == {'date', 'day', 'category', 'exercise', 'set', 'targetReps', 'reps', 'targetWgt', 'wgt', 'notes', 'plan', 'type', 'video', 'ptComment'} and iso(r['date']), r
+        assert all(r[k] == '' or isinstance(r[k], (int, float)) for k in ('set', 'reps', 'wgt', 'targetWgt')) and r['type'] in ('', 'warm-up', 'drop', 'failure'), r
+    for r in d.get('measurements', []): assert set(r) == {'date', 'weight', 'waist', 'neck', 'hips', 'chest', 'larm', 'rarm', 'lleg', 'rleg'} and iso(r['date']), r
+    for r in d.get('diet', {}).get('log', []): assert set(r) == LOG_KEYS and iso(r['date']), r
+    for p in [d['plan'], *d.get('archive', [])]:
+        for x in [x for y in p['days'] for x in y['exercises']]: assert set(x) == {'exercise', 'category', 'sets', 'reps', 'restSec', 'comment', 'video'}, x
+
+@test
+def export_full_file_trainee_and_pt(E):
+    files = []
+    for query in ('?demo', '?demo&pt'):
+        with E.page(query) as pg:
+            pg.wait_for_selector('.card'); assert not loaded(pg, 'export.js'), 'loaded only when used'
+            pg.evaluate(XP_SEED); before = pg.evaluate("JSON.stringify(__demoBook.tabs)")
+            xp_open(pg); txt = pg.inner_text('#modal'); shot(pg, 'export_' + ('pt' if 'pt' in query else 'trainee')); name, d = xp_file(pg); xp_check(d); files.append(d)
+            assert pg.evaluate("__writes") == [] and pg.evaluate("JSON.stringify(__demoBook.tabs)") == before, 'read only'
+            assert name.startswith('workout-log-export-demo-workout-tracker-20') and name.endswith('.json'), name
+            assert 'only to your PT' in txt and ('trainee has workouts waiting' in txt) == ('pt' in query), txt
+            n = len({(r['date'], r['day'].lower(), r['plan'].lower()) for r in d['history']})
+            assert f"{n:,}" in txt and f"{len(d['history']):,}" in txt and str(len(d['measurements'])) in txt, txt
+            assert len(d['history']) == pg.evaluate("__demoBook.tabs['Historical Data'].slice(state.model.history.headerRow + 1).length")
+            z = d['history'][-4:]
+            assert [r['type'] for r in z] == ['warm-up', '', 'drop', 'failure'] and [r['wgt'] for r in z] == [7.5, 22.68, '', 20] and z[0]['targetReps'] == '8-10', z
+            assert z[0]['date'] == '2026-11-24' and z[3]['date'] == '2026-11-25' and z[1]['notes'] == '8-10', z
+            assert (z[1]['video'], z[1]['ptComment'], z[2]['video'], z[0]['ptComment']) == ('https://drive.google.com/file/d/abc/view', '=good depth', '', ''), z
+            assert d['measurements'][-1] == {'date': '2026-11-24', 'weight': 67.25, 'waist': 80, 'neck': 38, 'hips': 95, 'chest': 101.5, 'larm': '', 'rarm': '', 'lleg': '', 'rleg': ''}
+            assert [(a['name'], a['archivedAt'], a['cardioMinPerWeek'], len(a['days'])) for a in d['archive']] == [('Old plan', '2026-05-01 10:00:00', 90, 2), ('Second plan', '2026-08-01 09:30:00', None, 1)]
+            a = d['archive'][0]['days']; assert a[0]['exercises'][0]['restSec'] == 60 and a[1]['exercises'][0]['restSec'] == 120 and a[1]['exercises'][0]['reps'] == '8-10' and d['archive'][1]['days'][0]['exercises'][0]['restSec'] == ''
+            assert d['targets'] == [{'day': 'upper A', 'plan': 'P', 'savedAt': '2026-11-04 09:00', 'usedOn': '', 'items': [{'exercise': 'zz press', 'sets': [{'reps': 10, 'wgt': 22.5, 'note': 'slow'}, {'reps': '', 'wgt': '', 'note': ''}, {'reps': 8, 'wgt': '', 'note': ''}]}]}]
+            assert len(d['foods']) == 20 and d['foods'][1] == {'name': 'egg', 'group': 'protein', 'kcal': 143, 'p': 12.6, 'c': 0.7, 'f': 9.5, 'unit': 'egg', 'gpu': 55} and d['foods'][0]['gpu'] == 0
+            P = d['diet']['plan']; assert P['cheat'] == {'n': 1, 'weeks': 2} and P['water'] == 8 and P['daily']['kcal'] == {'mode': 'max', 'val': 2200} and P['supps'][0] == {'name': 'Creatine', 'amount': '5 g', 'when': 'daily'}
+            assert P['meals'][0]['planned'][0] == {'food': 'egg', 'amount': 3, 'unit': 'egg'} and 'group: protein' in P['meals'][0]['allowed'] and len(P['meals']) == 4
+            L = d['diet']['log']; assert len(L) == pg.evaluate("__demoBook.tabs['Diet Log'].length - 1") and L[-1] == {'date': '2026-11-24', 'meal': 'Lunch', 'status': 'planned', 'food': 'rice (cooked)', 'amount': 1500, 'unit': 'g', 'grams': 1500, 'kcal': 1950, 'p': 40.5, 'c': '', 'f': 4.5, 'notes': 'x'}, L[-1]
+            assert any(r['meal'] == 'Supplement' and r['food'] == 'Creatine' for r in L) and any(r['meal'] == 'Water' and isinstance(r['amount'], int) for r in L)
+            # the plan: same as the PT's own plan file; the switches; nothing private
+            if 'pt' in query:
+                f = pg.evaluate("(() => { state.sheet.name = 'x'; return planToFile(); })()"); assert f['days'] == d['plan']['days'] and f['name'] == d['plan']['name'] and f['cardioMinPerWeek'] == d['plan']['cardioMinPerWeek']
+            assert d['plan']['askAi'] is False and d['plan']['videos'] is False and len(d['library']) == pg.evaluate("state.model.library.length")
+            s = json.dumps(d); assert pg.evaluate("state.sheet.id") not in s and 'Workout Tracker' not in s and 'token' not in s
+    for f in files: f.pop('exportedAt')
+    assert files[0] == files[1], 'the trainee and the PT get the same file'
+
+@test
+def export_without_optional_tabs_and_rest_minutes(E):
+    with E.page('?demo&nodiet') as pg:
+        pg.wait_for_selector('.card')
+        pg.evaluate("""(() => { delete __demoBook.tabs['Body Data']; const P = __demoBook.tabs.Plan, m = state.model.planMeta;
+          P[m.headerRow + 1][m.map.rest] = 1; P[m.headerRow + 2][m.map.rest] = '1.5'; P[m.headerRow + 3][m.map.rest] = 90; P[m.headerRow + 1][m.map.video] = ''; const l = __demoBook.tabs.Settings.find(r => r.includes(P[m.headerRow + 1][m.map.exercise])); window.__v = l.find(x => /^http/.test(x)) || ''; })()""")
+        xp_open(pg); _, d = xp_file(pg); xp_check(d)
+        assert set(d) == {'app', 'kind', 'version', 'exportedAt', 'plan', 'library', 'history'}, set(d)
+        x = d['plan']['days'][0]['exercises']; assert [e['restSec'] for e in x[:3]] == [60, 90, 90] and x[0]['video'] == pg.evaluate('__v')
+        assert all(r['type'] == '' and r['video'] == '' and r['ptComment'] == '' for r in d['history'])
+
+@test
+def export_sends_waiting_workouts_first(E):
+    with E.page('?demo') as pg:
+        day(pg); put(pg, 1, 0, 13, 23); pg.context.set_offline(True); save(pg); pg.click('.result [data-act=close]')
+        pg.evaluate("loadScript('export.js').catch(() => 0)")
+        pg.evaluate("window.__u = DemoSource.update; DemoSource.update = async () => { throw new Error('sheet is protected'); }; 0"); pg.context.set_offline(False); pg.wait_for_timeout(1200)
+        n = rows_n(pg); xp_open(pg); assert '1 workout not sent' in pg.inner_text('#modal') and 'No file was made' in pg.inner_text('#modal') and pg.evaluate("XP.data") is None; shot(pg, 'export_stop')
+        put_day = pg.evaluate("DemoSource.update = __u; 0"); pg.click('[data-act=xp-start]'); pg.wait_for_selector('[data-act=xp-save]', timeout=15000)
+        _, d = xp_file(pg); assert rows_n(pg) == n + 1 and pg.evaluate("outbox().length") == 0 and (d['history'][-1]['reps'], d['history'][-1]['wgt']) == (13, 23), d['history'][-1]
+        # offline: stops, no file
+        pg.click('[data-act=close]'); pg.context.set_offline(True); xp_open(pg); assert 'offline' in pg.inner_text('#modal') and pg.evaluate("XP.data") is None; pg.context.set_offline(False)
+
+@test
+def export_failures_and_unreadable_rows(E):
+    with E.page('?demo') as pg:
+        pg.wait_for_selector('.card'); pg.evaluate("window.__r = DemoSource.batchGetRaw; DemoSource.batchGetRaw = async () => { throw new Error('Quota exceeded'); }; 0")
+        xp_open(pg); assert 'Quota exceeded' in pg.inner_text('#modal') and pg.locator('[data-act=xp-save]').count() == 0 and pg.evaluate("XP.data") is None
+        # only part of the answer
+        pg.evaluate("DemoSource.batchGetRaw = async (id, r) => (await __r.call(DemoSource, id, r)).slice(1); 0"); pg.click('[data-act=xp-start]'); pg.wait_for_function("document.querySelector('#modal').innerText.includes('only part')", timeout=10000)
+        # a save lands between the two reads
+        pg.evaluate("DemoSource.batchGetRaw = async (id, r) => { const x = await __r.call(DemoSource, id, r); x[0].splice(-1); return x; }; 0"); pg.click('[data-act=xp-start]'); pg.wait_for_function("document.querySelector('#modal').innerText.includes('changed while')", timeout=10000)
+        # rows that can't go in are listed, with their row numbers; an unsaved entry is mentioned
+        pg.evaluate("DemoSource.batchGetRaw = __r; (() => { const H = __demoBook.tabs['Historical Data'], M = state.model.history.map, r = H[H.length - 1].slice(); r[M.date] = '25/11/2026'; H.push(r); window.__row = H.length; })()")
+        pg.click('[data-act=xp-start]'); pg.wait_for_selector('[data-act=xp-save]', timeout=15000); txt = pg.inner_text('#modal')
+        assert f"row {pg.evaluate('__row')}" in txt and 'no readable date' in txt, txt
+        _, d = xp_file(pg); xp_check(d); assert len(d['history']) == pg.evaluate("__row - state.model.history.headerRow - 2")
+        pg.click('[data-act=close]'); day(pg); put(pg, 1, 0, 10, 20); pg.wait_for_timeout(500); xp_open(pg); assert 'typed in for upper A' in pg.inner_text('#modal')
+
 def main():
     want = sys.argv[1:]
     port = free_port()

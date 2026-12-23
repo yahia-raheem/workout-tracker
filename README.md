@@ -129,6 +129,15 @@ Both open from ☰, for the trainee and in PT mode.
 - **Past workouts** lists saved sessions (rows of *Historical Data* with the same date, day and plan), newest first. Open one to change reps, kg, notes or the date, add sets or exercises you forgot, delete single sets, or delete the whole workout. New sets are added at the end of the tab with the workout's date, day and plan. Before writing, the app reads the tab again and checks every row is still what it showed; if anything moved (a new save, an edit in the sheet), nothing is written. Deleted rows can only be brought back from the sheet's version history.
 - **Body measurements** adds a row to *Body Data* under the last entry, or corrects one of the recent entries. Weight, waist and neck are required (and hips when *Biological Sex* is Female), because the sheet's body-fat formula needs them. Only the typed columns (Date to Hips) are written: BMI, Body Fat % and the other calculated columns are the sheet's own formulas and are left alone.
 
+## Download my data (moving to v2)
+
+☰ → **Download my data**, for the trainee and in PT mode. Makes one JSON file for Workout Log v2's import: `workout-log-export-<sheet name>-YYYY-MM-DD.json`. The code is in `export.js`, loaded only when used.
+
+- It reads the sheet fresh and never writes to it. Workouts waiting on the phone are sent first (the normal outbox); if they can't be sent, or the connection, sign-in or a read fails, it stops with a message and makes no file.
+- The summary before saving shows the number of workouts (same date, day and plan), sets and body measurements, to compare with v2's import screen. Anything that can't go in the file, such as a row with no readable date, is listed there with its row number.
+- The format is fixed: `kind: "export"`, `version: 1`. v2 expects exactly these names, so don't change them without changing v2. Dates are `YYYY-MM-DD` text, weights kg, rest in seconds. A tab the sheet doesn't have is left out of the file.
+- Two reads are used for Historical Data and Plan Archive: raw values for numbers and dates, and the shown text for cells that Sheets turned into dates (a rep range or note like "8-10").
+
 ## Plan files (PT mode)
 
 - **Plan tab → ⤓ Export this plan as a file** saves the current plan as a `.json` file. On a phone it opens the share sheet (WhatsApp, Files…); on a computer it downloads.
